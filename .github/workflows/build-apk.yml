@@ -15,7 +15,7 @@ jobs:
 
       - name: Ekstrak ZIP proyek jika diunggah sebagai arsip tunggal
         run: |
-          ZIP_FILE=$(ls *-android-project.zip 2>/dev/null | head -n 1 || true)
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*-android-project*.zip' -print -quit)
           if [ -n "$ZIP_FILE" ]; then
             unzip -o "$ZIP_FILE"
           fi
