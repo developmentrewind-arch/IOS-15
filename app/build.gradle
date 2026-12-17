@@ -1,0 +1,22 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'id.pribadi.iphone15launcher'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId "id.pribadi.iphone15launcher"
+        minSdk 26
+        targetSdk 33
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}

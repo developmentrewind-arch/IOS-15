@@ -15,7 +15,7 @@ jobs:
 
       - name: Ekstrak ZIP proyek jika diunggah sebagai arsip tunggal
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*-android-project*.zip' -print -quit)
+          ZIP_FILE=$(ls *-android-project.zip 2>/dev/null | head -n 1 || true)
           if [ -n "$ZIP_FILE" ]; then
             unzip -o "$ZIP_FILE"
           fi
@@ -33,17 +33,17 @@ jobs:
         run: |
           gradle assembleDebug
           mkdir -p release-apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-apk/ios-15-launcher-pribadi.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release-apk/iphone-15-launcher-pribadi.apk
 
       - name: Simpan ke GitHub Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ios-15-launcher-pribadi-apk
-          path: release-apk/ios-15-launcher-pribadi.apk
+          name: iphone-15-launcher-pribadi-apk
+          path: release-apk/iphone-15-launcher-pribadi.apk
 
       - name: Terbitkan ke GitHub Releases (Unduh Langsung .APK)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: iOS 15 Launcher Pribadi v1.0.${{ github.run_number }}
-          files: release-apk/ios-15-launcher-pribadi.apk
+          name: iPhone 15 Launcher Pribadi v1.0.${{ github.run_number }}
+          files: release-apk/iphone-15-launcher-pribadi.apk
