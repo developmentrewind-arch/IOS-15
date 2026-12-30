@@ -412,6 +412,14 @@ public class LauncherActivity extends Activity {
     private View volumeFillView;
     private CcGlyphView torchGlyphView;
     private View torchBtnContainer;
+    private TextView ccAssistBtn;
+    private TextView ccFakeGpsBtn;
+    private final FakeGpsManager.StatusListener fakeGpsUiListener = new FakeGpsManager.StatusListener() {
+        @Override
+        public void onFakeGpsStateChanged(boolean active, String label, double lat, double lng) {
+            refreshQuickAssistButtons();
+        }
+    };
     private int brightnessPct = 75;
     private int volumePct = 60;
     private boolean torchActive = false;
@@ -1042,11 +1050,20 @@ public class LauncherActivity extends Activity {
         super.onResume();
         updateClockLabels();
         refreshNotificationBanner(); refreshNotificationCoverList();
+        FakeGpsManager.addListener(fakeGpsUiListener);
+        refreshQuickAssistButtons();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        FakeGpsManager.removeListener(fakeGpsUiListener);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        FakeGpsManager.removeListener(fakeGpsUiListener);
         try { unregisterReceiver(packageReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(statusReceiver); } catch (Exception ignored) {}
         bgExecutor.shutdownNow();
@@ -1346,7 +1363,7 @@ public class LauncherActivity extends Activity {
 
         // Quick shortcuts for Launcher & Lock Screen preview
         LinearLayout bottomActions = new LinearLayout(this);
-        LinearLayout.LayoutParams baLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        LinearLayout.LayoutParams baLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
         baLp.setMargins(dp(4), 0, dp(4), 0);
         bottomActions.addView(makeGlassChip("Layar Kunci iOS", 0x33FFFFFF, new View.OnClickListener() {
             @Override
@@ -1358,7 +1375,89 @@ public class LauncherActivity extends Activity {
         }), baLp);
         controlCenterSheet.addView(bottomActions);
 
+        // Quick Assist Shortcut Row (Accessibility / Mini Video PiP / Fake GPS)
+        LinearLayout assistCard = new LinearLayout(this);
+        assistCard.setOrientation(LinearLayout.VERTICAL);
+        assistCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+        GradientDrawable acBg = new GradientDrawable();
+        acBg.setColor(0x28FFFFFF);
+        acBg.setCornerRadius(dp(22));
+        acBg.setStroke(1, 0x22FFFFFF);
+        assistCard.setBackground(acBg);
+
+        TextView assistTitle = new TextView(this);
+        assistTitle.setTypeface(iosFontBold);
+        assistTitle.setText("Pintasan Aksesibilitas (Volume · PiP · Fake GPS)");
+        assistTitle.setTextColor(0xEEFFFFFF);
+        assistTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        atLp.bottomMargin = dp(8);
+        assistCard.addView(assistTitle, atLp);
+
+        LinearLayout assistRow = new LinearLayout(this);
+        assistRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams arItem = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        arItem.setMargins(dp(3), 0, dp(3), 0);
+
+        ccAssistBtn = makeGlassChip("Aksesibilitas", 0x44007AFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (QuickAssistAccessibilityService.isConnected()) {
+                    animateSheetHide(controlCenterSheet);
+                    QuickAssistAccessibilityService.toggleMenuIfRunning();
+                } else {
+                    openSafePanel(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                }
+            }
+        });
+        assistRow.addView(ccAssistBtn, arItem);
+
+        assistRow.addView(makeGlassChip("Mini PiP", 0x551E3A8A, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(LauncherActivity.this, MiniVideoPipActivity.class));
+            }
+        }), arItem);
+
+        ccFakeGpsBtn = makeGlassChip("GPS OFF", 0x33FFFFFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(LauncherActivity.this, FakeGpsConfigActivity.class);
+                startActivity(i);
+            }
+        });
+        assistRow.addView(ccFakeGpsBtn, arItem);
+        assistCard.addView(assistRow);
+
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.topMargin = dp(12);
+        controlCenterSheet.addView(assistCard, acLp);
+        refreshQuickAssistButtons();
+
         parent.addView(controlCenterSheet);
+    }
+
+    private void refreshQuickAssistButtons() {
+        if (ccAssistBtn != null) {
+            boolean accOn = QuickAssistAccessibilityService.isConnected();
+            ccAssistBtn.setText(accOn ? "Pintasan: ON" : "Aktifkan");
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(accOn ? 0xCC16A34A : 0x66007AFF);
+            bg.setCornerRadius(dp(18));
+            bg.setStroke(1, 0x33FFFFFF);
+            ccAssistBtn.setBackground(bg);
+        }
+        if (ccFakeGpsBtn != null) {
+            boolean gpsOn = FakeGpsManager.isEnabled(this);
+            ccFakeGpsBtn.setText(gpsOn ? "GPS: ON" : "GPS: OFF");
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(gpsOn ? 0xCC16A34A : 0x33FFFFFF);
+            bg.setCornerRadius(dp(18));
+            bg.setStroke(1, 0x33FFFFFF);
+            ccFakeGpsBtn.setBackground(bg);
+        }
     }
 
     private FrameLayout makeDraggableSlider(
