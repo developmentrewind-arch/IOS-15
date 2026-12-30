@@ -13,6 +13,9 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -60,6 +63,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private View pipIndicatorDot;
     private TextView gpsToggleBtn;
     private View gpsIndicatorDot;
+    private LinearLayout netBtnContainer;
+    private View netIndicatorDot;
     private boolean menuExpanded = false;
     private volatile String foregroundPackage = "";
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -160,6 +165,18 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 canvas.drawPath(path, p);
                 p.setColor(0xFF111827);
                 canvas.drawCircle(cx, cy - r * 0.22f, r * 0.18f, p);
+            } else if ("wifi".equals(kind)) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(2f, r * 0.22f));
+                float base = cy + r * 0.52f;
+                float rOuter = r * 1.05f;
+                rect.set(cx - rOuter, base - rOuter, cx + rOuter, base + rOuter);
+                canvas.drawArc(rect, 225f, 90f, false, p);
+                float rInner = r * 0.65f;
+                rect.set(cx - rInner, base - rInner, cx + rInner, base + rInner);
+                canvas.drawArc(rect, 225f, 90f, false, p);
+                p.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(cx, base - r * 0.08f, Math.max(2f, r * 0.17f), p);
             }
         }
     }
@@ -489,6 +506,56 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         });
         menuPanel.addView(gpsCfgBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // --- SECTION 4: MIFI & DEFENSIVE WI-FI DIAGNOSTICS ---
+        View div2 = new View(this);
+        div2.setBackgroundColor(0x28FFFFFF);
+        LinearLayout.LayoutParams dLp2 = new LinearLayout.LayoutParams(dp(56), dp(1));
+        dLp2.topMargin = dp(2);
+        dLp2.bottomMargin = dp(6);
+        menuPanel.addView(div2, dLp2);
+
+        netBtnContainer = new LinearLayout(this);
+        netBtnContainer.setOrientation(LinearLayout.VERTICAL);
+        netBtnContainer.setGravity(Gravity.CENTER);
+        netBtnContainer.setMinimumHeight(dp(48));
+        netBtnContainer.setPadding(dp(4), dp(6), dp(4), dp(6));
+        GradientDrawable netBg = new GradientDrawable();
+        netBg.setColor(0xCC272A30);
+        netBg.setCornerRadius(dp(14));
+        netBtnContainer.setBackground(netBg);
+
+        LinearLayout netTop = new LinearLayout(this);
+        netTop.setOrientation(LinearLayout.HORIZONTAL);
+        netTop.setGravity(Gravity.CENTER);
+        AssistGlyphView wifiIcon = new AssistGlyphView(this, "wifi", Color.WHITE);
+        LinearLayout.LayoutParams wiLp = new LinearLayout.LayoutParams(dp(17), dp(17));
+        wiLp.rightMargin = dp(4);
+        netTop.addView(wifiIcon, wiLp);
+
+        netIndicatorDot = new View(this);
+        GradientDrawable ndBg = new GradientDrawable();
+        ndBg.setShape(GradientDrawable.OVAL);
+        ndBg.setColor(0xFF64748B);
+        netIndicatorDot.setBackground(ndBg);
+        netTop.addView(netIndicatorDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        netBtnContainer.addView(netTop);
+
+        TextView netLabel = new TextView(this);
+        netLabel.setTypeface(fontBold);
+        netLabel.setText("Net/MiFi");
+        netLabel.setTextColor(Color.WHITE);
+        netLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        netLabel.setGravity(Gravity.CENTER);
+        netBtnContainer.addView(netLabel);
+
+        netBtnContainer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openNetworkMifiPanel();
+            }
+        });
+        menuPanel.addView(netBtnContainer, makeBtnLp(2));
     }
 
     private LinearLayout.LayoutParams makeBtnLp(int bottomMarginDp) {
@@ -574,7 +641,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         int bubbleSize = dp(48);
         int panelW = dp(92);
         int gap = dp(6);
-        int estPanelH = dp(330);
+        int estPanelH = dp(390);
 
         boolean bubbleOnRight = (bubbleParams.x + bubbleSize / 2) >= (dm.widthPixels / 2);
         menuParams.x = bubbleOnRight
@@ -707,6 +774,17 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         }
     }
 
+    private void openNetworkMifiPanel() {
+        collapseMenu();
+        try {
+            Intent i = new Intent(this, NetworkMifiActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak dapat membuka Panel MiFi & Wi-Fi.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void openFakeGpsConfig(boolean showHint) {
         collapseMenu();
         try {
@@ -780,6 +858,31 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 bg.setCornerRadius(dp(14));
                 parentRow.setBackground(bg);
             }
+        }
+
+        if (netBtnContainer != null && netIndicatorDot != null) {
+            boolean wifiActive = isWifiConnected();
+            GradientDrawable nd = new GradientDrawable();
+            nd.setShape(GradientDrawable.OVAL);
+            nd.setColor(wifiActive ? 0xFF22C55E : 0xFF64748B);
+            netIndicatorDot.setBackground(nd);
+            GradientDrawable nb = new GradientDrawable();
+            nb.setColor(wifiActive ? 0xCC0F766E : 0xCC272A30);
+            nb.setCornerRadius(dp(14));
+            netBtnContainer.setBackground(nb);
+        }
+    }
+
+    private boolean isWifiConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network net = cm.getActiveNetwork();
+            if (net == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (Exception ignored) {
+            return false;
         }
     }
 

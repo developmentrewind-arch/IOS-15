@@ -1388,7 +1388,7 @@ public class LauncherActivity extends Activity {
 
         TextView assistTitle = new TextView(this);
         assistTitle.setTypeface(iosFontBold);
-        assistTitle.setText("Pintasan Aksesibilitas (Volume · PiP · Fake GPS)");
+        assistTitle.setText("Pintasan Aksesibilitas (Volume · PiP · GPS · MiFi)");
         assistTitle.setTextColor(0xEEFFFFFF);
         assistTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
@@ -1396,8 +1396,8 @@ public class LauncherActivity extends Activity {
         atLp.bottomMargin = dp(8);
         assistCard.addView(assistTitle, atLp);
 
-        LinearLayout assistRow = new LinearLayout(this);
-        assistRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout assistRow1 = new LinearLayout(this);
+        assistRow1.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams arItem = new LinearLayout.LayoutParams(0, dp(48), 1f);
         arItem.setMargins(dp(3), 0, dp(3), 0);
 
@@ -1412,9 +1412,9 @@ public class LauncherActivity extends Activity {
                 }
             }
         });
-        assistRow.addView(ccAssistBtn, arItem);
+        assistRow1.addView(ccAssistBtn, arItem);
 
-        assistRow.addView(makeGlassChip("Mini PiP", 0x551E3A8A, new View.OnClickListener() {
+        assistRow1.addView(makeGlassChip("Mini PiP", 0x551E3A8A, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 VideoPlaybackDetector.DetectedSession detected =
@@ -1430,6 +1430,14 @@ public class LauncherActivity extends Activity {
             }
         }), arItem);
 
+        LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r1Lp.bottomMargin = dp(6);
+        assistCard.addView(assistRow1, r1Lp);
+
+        LinearLayout assistRow2 = new LinearLayout(this);
+        assistRow2.setOrientation(LinearLayout.HORIZONTAL);
+
         ccFakeGpsBtn = makeGlassChip("GPS OFF", 0x33FFFFFF, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1437,8 +1445,15 @@ public class LauncherActivity extends Activity {
                 startActivity(i);
             }
         });
-        assistRow.addView(ccFakeGpsBtn, arItem);
-        assistCard.addView(assistRow);
+        assistRow2.addView(ccFakeGpsBtn, arItem);
+
+        assistRow2.addView(makeGlassChip("Net / MiFi", 0x550F766E, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(LauncherActivity.this, NetworkMifiActivity.class));
+            }
+        }), arItem);
+        assistCard.addView(assistRow2);
 
         LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
