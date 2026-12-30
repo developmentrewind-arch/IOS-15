@@ -551,14 +551,16 @@ public class MiniVideoPipActivity extends Activity {
             Toast.makeText(this, "Pilih atau putar video terlebih dahulu.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
-                        .setAspectRatio(computePipRatio());
-                enterPictureInPictureMode(builder.build());
-            } catch (Exception e) {
-                Toast.makeText(this, "Mode PiP tidak didukung di perangkat ini.", Toast.LENGTH_SHORT).show();
-            }
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Toast.makeText(this, "Perangkat ini tidak mendukung mode Picture-in-Picture.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                    .setAspectRatio(computePipRatio());
+            enterPictureInPictureMode(builder.build());
+        } catch (Exception e) {
+            Toast.makeText(this, "Mode PiP tidak didukung atau dinonaktifkan di Setelan Aplikasi.", Toast.LENGTH_SHORT).show();
         }
     }
 

@@ -26,6 +26,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.lang.ref.WeakReference;
 
 public class QuickAssistAccessibilityService extends AccessibilityService
         implements FakeGpsManager.StatusListener {
@@ -36,7 +37,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private static final String KEY_LAST_VOL = "assist_last_volume";
 
     private static volatile boolean connected = false;
-    private static volatile QuickAssistAccessibilityService instance;
+    private static volatile WeakReference<QuickAssistAccessibilityService> instanceRef =
+            new WeakReference<>(null);
 
     private WindowManager windowManager;
     private AudioManager audioManager;
@@ -62,8 +64,9 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     }
 
     public static void toggleMenuIfRunning() {
-        if (instance != null) {
-            instance.toggleMenu();
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null) {
+            svc.toggleMenu();
         }
     }
 
@@ -148,7 +151,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     protected void onServiceConnected() {
         super.onServiceConnected();
         connected = true;
-        instance = this;
+        instanceRef = new WeakReference<>(this);
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -160,9 +163,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     }
 
     private int overlayType() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+        return WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
     }
 
     private void createFloatingBubble() {
@@ -348,10 +349,15 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             @Override
             public void onClick(View v) {
                 collapseMenu();
-                Intent i = new Intent(QuickAssistAccessibilityService.this, MiniVideoPipActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                i.putExtra(MiniVideoPipActivity.EXTRA_AUTO_PIP, true);
-                startActivity(i);
+                try {
+                    Intent i = new Intent(QuickAssistAccessibilityService.this, MiniVideoPipActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    i.putExtra(MiniVideoPipActivity.EXTRA_AUTO_PIP, true);
+                    startActivity(i);
+                } catch (Exception e) {
+                    Toast.makeText(QuickAssistAccessibilityService.this,
+                            "Tidak dapat membuka Mini Video Player.", Toast.LENGTH_SHORT).show();
+                }
             }
         });
         menuPanel.addView(pipBtn, makeBtnLp(5));
@@ -573,10 +579,14 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     private void openFakeGpsConfig(boolean showHint) {
         collapseMenu();
-        Intent i = new Intent(this, FakeGpsConfigActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        i.putExtra("show_mock_hint", showHint);
-        startActivity(i);
+        try {
+            Intent i = new Intent(this, FakeGpsConfigActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            i.putExtra("show_mock_hint", showHint);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak dapat membuka Pengaturan Fake GPS.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void refreshMenuState() {
@@ -646,7 +656,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     private void cleanupOverlays() {
         connected = false;
-        instance = null;
+        instanceRef.clear();
         FakeGpsManager.removeListener(this);
         collapseMenu();
         if (windowManager != null && bubbleContainer != null) {

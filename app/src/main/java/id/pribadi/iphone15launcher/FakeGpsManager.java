@@ -186,13 +186,7 @@ public final class FakeGpsManager {
                         .build();
                 lm.addTestProvider(provider, props);
             } else {
-                lm.addTestProvider(
-                        provider,
-                        false, false, false, false,
-                        true, true, true,
-                        Criteria.POWER_LOW,
-                        Criteria.ACCURACY_FINE
-                );
+                addLegacyTestProvider(lm, provider);
             }
             lm.setTestProviderEnabled(provider, true);
             return true;
@@ -201,6 +195,18 @@ public final class FakeGpsManager {
         } catch (IllegalArgumentException iae) {
             return false;
         }
+    }
+
+    @android.annotation.SuppressLint("WrongConstant")
+    @SuppressWarnings("deprecation")
+    private static void addLegacyTestProvider(LocationManager lm, String provider) {
+        lm.addTestProvider(
+                provider,
+                false, false, false, false,
+                true, true, true,
+                Criteria.POWER_LOW,
+                Criteria.ACCURACY_FINE
+        );
     }
 
     public static Result start(Context ctx) {
@@ -281,11 +287,9 @@ public final class FakeGpsManager {
             loc.setBearing(0.0f);
             loc.setTime(System.currentTimeMillis());
             loc.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                loc.setVerticalAccuracyMeters(1.0f);
-                loc.setSpeedAccuracyMetersPerSecond(0.1f);
-                loc.setBearingAccuracyDegrees(0.1f);
-            }
+            loc.setVerticalAccuracyMeters(1.0f);
+            loc.setSpeedAccuracyMetersPerSecond(0.1f);
+            loc.setBearingAccuracyDegrees(0.1f);
             lm.setTestProviderLocation(provider, loc);
         } catch (SecurityException se) {
             stop(appContext);

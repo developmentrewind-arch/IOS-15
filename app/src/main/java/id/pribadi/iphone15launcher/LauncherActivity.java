@@ -86,6 +86,7 @@ public class LauncherActivity extends Activity {
 
     // iOS 4-bar Cellular Signal Indicator
     private static class IosSignalView extends View {
+        private static final float[] BAR_RATIOS = new float[] { 0.36f, 0.56f, 0.78f, 1.0f };
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bar = new RectF();
 
@@ -100,10 +101,9 @@ public class LauncherActivity extends Activity {
             float h = getHeight();
             float gap = Math.max(2f, w * 0.11f);
             float bw = (w - gap * 3f) / 4f;
-            float[] ratios = new float[] { 0.36f, 0.56f, 0.78f, 1.0f };
             for (int i = 0; i < 4; i++) {
                 paint.setColor(i < 3 ? 0xFFFFFFFF : 0x66FFFFFF);
-                float bh = h * ratios[i];
+                float bh = h * BAR_RATIOS[i];
                 float x = i * (bw + gap);
                 bar.set(x, h - bh, x + bw, h);
                 canvas.drawRoundRect(bar, bw * 0.4f, bw * 0.4f, paint);
@@ -226,6 +226,7 @@ public class LauncherActivity extends Activity {
 
     // Crisp Vector Control Center iOS Icons (No generic text boxes)
     private static class CcGlyphView extends View {
+        private static final float[] WIFI_ARC_FACTORS = new float[] { 1.1f, 0.72f };
         private final String kind;
         private int glyphColor;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -259,7 +260,7 @@ public class LauncherActivity extends Activity {
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(r * 0.26f);
                 float base = cy + r * 0.55f;
-                for (float f : new float[] { 1.1f, 0.72f }) {
+                for (float f : WIFI_ARC_FACTORS) {
                     float rad = r * f;
                     oval.set(cx - rad, base - rad, cx + rad, base + rad);
                     canvas.drawArc(oval, 225f, 90f, false, p);
@@ -877,7 +878,7 @@ public class LauncherActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (active) {
                 rootContent.setRenderEffect(
-                        RenderEffect.createBlurEffect(42f, 42f, Shader.TileMode.CLAMP));
+                        RenderEffect.createBlurEffect(24f, 24f, Shader.TileMode.CLAMP));
             } else {
                 rootContent.setRenderEffect(null);
             }

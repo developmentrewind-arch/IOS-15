@@ -13,11 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ekstrak ZIP proyek jika diunggah sebagai arsip tunggal
+      - name: Ekstrak ZIP proyek jika belum diekstrak
         run: |
-          ZIP_FILE=$(ls *-android-project.zip 2>/dev/null | head -n 1 || true)
-          if [ -n "$ZIP_FILE" ]; then
-            unzip -o "$ZIP_FILE"
+          if [ ! -f "app/build.gradle" ]; then
+            ZIP_FILE=$(ls *-android-project.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then
+              unzip -o "$ZIP_FILE"
+            fi
           fi
 
       - uses: actions/setup-java@v4
