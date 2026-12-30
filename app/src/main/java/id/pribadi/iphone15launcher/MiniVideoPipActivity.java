@@ -1,59 +1,43 @@
 package id.pribadi.iphone15launcher;
 
 import android.app.Activity;
-import android.app.PictureInPictureParams;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.MediaPlayer;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.util.Rational;
+import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.VideoView;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
+/**
+ * Automatic PiP Video Detection status dialog.
+ * Never prompts the user to pick a file or type a URL — instead monitors active
+ * playback via MediaSessionManager and AccessibilityService, and triggers PiP directly.
+ */
 public class MiniVideoPipActivity extends Activity {
-
-    private static final int REQ_PICK_VIDEO = 4012;
-    public static final String EXTRA_AUTO_PIP = "auto_pip";
 
     private final Typeface fontMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Typeface fontBold = Typeface.create("sans-serif-medium", Typeface.BOLD);
 
-    private VideoView videoView;
-    private View videoStage;
-    private LinearLayout pickerPanel;
-    private LinearLayout playerControls;
+    private TextView statusBadge;
+    private TextView detectedTitle;
+    private TextView detectedSubtitle;
+    private TextView enterPipBtn;
     private TextView playPauseBtn;
-    private TextView statusLabel;
-    private EditText urlInput;
-    private LinearLayout compatibleAppsContainer;
+    private TextView accStatusBtn;
+    private TextView notifStatusBtn;
 
-    private Uri activeUri;
-    private int videoWidth = 16;
-    private int videoHeight = 9;
-    private boolean hasVideoLoaded = false;
-    private boolean isPlaying = false;
-    private boolean inPipMode = false;
+    private VideoPlaybackDetector.DetectedSession currentSession;
 
     private int dp(int val) {
         return Math.round(TypedValue.applyDimension(
@@ -66,292 +50,255 @@ public class MiniVideoPipActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF060911);
-
-        // Video stage (always full screen inside PiP)
-        FrameLayout stage = new FrameLayout(this);
-        stage.setBackgroundColor(Color.BLACK);
-        videoStage = stage;
-
-        videoView = new VideoView(this);
-        FrameLayout.LayoutParams vvLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        vvLp.gravity = Gravity.CENTER;
-        stage.addView(videoView, vvLp);
-
-        statusLabel = new TextView(this);
-        statusLabel.setTypeface(fontMedium);
-        statusLabel.setTextColor(0xDDFFFFFF);
-        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        statusLabel.setPadding(dp(12), dp(6), dp(12), dp(6));
-        GradientDrawable statusBg = new GradientDrawable();
-        statusBg.setColor(0x88000000);
-        statusBg.setCornerRadius(dp(12));
-        statusLabel.setBackground(statusBg);
-        statusLabel.setVisibility(View.GONE);
-        FrameLayout.LayoutParams stLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.gravity = Gravity.TOP | Gravity.START;
-        stLp.setMargins(dp(16), dp(36), dp(16), dp(16));
-        stage.addView(statusLabel, stLp);
-
-        // Player Controls Bar
-        playerControls = new LinearLayout(this);
-        playerControls.setOrientation(LinearLayout.VERTICAL);
-        playerControls.setPadding(dp(16), dp(14), dp(16), dp(22));
-        GradientDrawable ctrlBg = new GradientDrawable(
-                GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[] { 0xDD000000, 0x00000000 });
-        playerControls.setBackground(ctrlBg);
-
-        LinearLayout ctrlRow = new LinearLayout(this);
-        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
-        ctrlRow.setGravity(Gravity.CENTER);
-
-        TextView back10Btn = makeChip("-10d", 0x44FFFFFF, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { seekBy(-10000); }
-        });
-        playPauseBtn = makeChip("Jeda", 0xFF2563EB, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { togglePlayPause(); }
-        });
-        TextView fwd10Btn = makeChip("+10d", 0x44FFFFFF, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { seekBy(10000); }
-        });
-
-        ctrlRow.addView(back10Btn, makeWeightLp(4));
-        ctrlRow.addView(playPauseBtn, makeWeightLp(4));
-        ctrlRow.addView(fwd10Btn, makeWeightLp(4));
-        playerControls.addView(ctrlRow);
-
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        arLp.topMargin = dp(10);
-
-        TextView pipBtn = makeChip("Mode Mini (PiP)", 0xFF16A34A, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { enterPipNow(); }
-        });
-        TextView switchBtn = makeChip("Ganti Video", 0x44FFFFFF, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { showPickerUi(); }
-        });
-        TextView closeBtn = makeChip("Tutup", 0x33EF4444, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { finish(); }
-        });
-
-        actionRow.addView(pipBtn, makeWeightLp(4));
-        actionRow.addView(switchBtn, makeWeightLp(4));
-        actionRow.addView(closeBtn, makeWeightLp(4));
-        playerControls.addView(actionRow, arLp);
-
-        FrameLayout.LayoutParams pcLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pcLp.gravity = Gravity.BOTTOM;
-        stage.addView(playerControls, pcLp);
-
-        stage.setOnClickListener(new View.OnClickListener() {
+        root.setBackgroundColor(0x99000000);
+        root.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!hasVideoLoaded || inPipMode) return;
-                int nextVis = playerControls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE;
-                playerControls.setVisibility(nextVis);
-                statusLabel.setVisibility(nextVis);
+                finish();
             }
         });
-
-        root.addView(stage);
-
-        // Picker Overlay (shown automatically when no video is playing)
-        pickerPanel = buildPickerPanel();
-        root.addView(pickerPanel);
-
-        setContentView(root);
-        setupVideoCallbacks();
-        handleIncomingIntent(getIntent());
-    }
-
-    private LinearLayout.LayoutParams makeWeightLp(int marginDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        lp.setMargins(dp(marginDp), 0, dp(marginDp), 0);
-        return lp;
-    }
-
-    private LinearLayout buildPickerPanel() {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(0xEE0B1220);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
 
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(dp(20), dp(42), dp(20), dp(28));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(20), dp(20), dp(20));
+        card.setClickable(true);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xF2111827);
+        cardBg.setCornerRadius(dp(26));
+        cardBg.setStroke(dp(1), 0x33FFFFFF);
+        card.setBackground(cardBg);
 
-        // Top Bar
+        // Header
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setTypeface(fontBold);
-        title.setText("Mini Video Player (PiP)");
+        title.setText("Deteksi Otomatis PiP");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView closeX = makeChip("Tutup", 0x33FFFFFF, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { finish(); }
-        });
-        header.addView(closeX, new LinearLayout.LayoutParams(dp(84), dp(48)));
-        inner.addView(header);
+        statusBadge = new TextView(this);
+        statusBadge.setTypeface(fontBold);
+        statusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        statusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        header.addView(statusBadge);
+        card.addView(header);
 
-        TextView desc = new TextView(this);
-        desc.setText("Pilih sumber video untuk diputar dalam layar mini Picture-in-Picture yang kompatibel.");
-        desc.setTextColor(0xB3FFFFFF);
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Mendeteksi video yang sedang diputar secara otomatis tanpa memilih file atau mengisi URL.");
+        subtitle.setTextColor(0xB3FFFFFF);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dLp.topMargin = dp(8);
-        dLp.bottomMargin = dp(20);
-        inner.addView(desc, dLp);
+        subLp.topMargin = dp(6);
+        subLp.bottomMargin = dp(14);
+        card.addView(subtitle, subLp);
 
-        // Card 1: Local Device Video (Zero-permission SAF Document Picker)
-        LinearLayout localCard = makeSectionCard();
-        TextView lTitle = makeCardTitle("1. Video dari Perangkat");
-        TextView lDesc = makeCardSubtitle("Tanpa izin penyimpanan luas — pilih MP4/MKV/WEBM langsung lewat pemilih Android.");
-        TextView pickBtn = makeChip("Pilih Video dari Galeri / File", 0xFF2563EB, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { openVideoDocumentPicker(); }
-        });
-        localCard.addView(lTitle);
-        localCard.addView(lDesc, makeSmallGapLp());
-        localCard.addView(pickBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        inner.addView(localCard, makeCardLp());
+        // Active playback box
+        LinearLayout sessionBox = new LinearLayout(this);
+        sessionBox.setOrientation(LinearLayout.VERTICAL);
+        sessionBox.setPadding(dp(14), dp(14), dp(14), dp(14));
+        GradientDrawable sbBg = new GradientDrawable();
+        sbBg.setColor(0x22FFFFFF);
+        sbBg.setCornerRadius(dp(18));
+        sbBg.setStroke(dp(1), 0x26FFFFFF);
+        sessionBox.setBackground(sbBg);
 
-        // Card 2: Direct Stream URL
-        LinearLayout urlCard = makeSectionCard();
-        TextView uTitle = makeCardTitle("2. Putar URL Video Langsung");
-        TextView uDesc = makeCardSubtitle("Masukkan tautan langsung video (.mp4 / stream HTTP atau HTTPS).");
-        urlInput = new EditText(this);
-        urlInput.setHint("https://contoh.com/video.mp4");
-        urlInput.setHintTextColor(0x77FFFFFF);
-        urlInput.setTextColor(Color.WHITE);
-        urlInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        urlInput.setSingleLine(true);
-        urlInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable inBg = new GradientDrawable();
-        inBg.setColor(0x22FFFFFF);
-        inBg.setCornerRadius(dp(14));
-        inBg.setStroke(dp(1), 0x33FFFFFF);
-        urlInput.setBackground(inBg);
+        detectedTitle = new TextView(this);
+        detectedTitle.setTypeface(fontBold);
+        detectedTitle.setTextColor(Color.WHITE);
+        detectedTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        sessionBox.addView(detectedTitle);
 
-        TextView playUrlBtn = makeChip("Putar & Siapkan PiP", 0xFF16A34A, new View.OnClickListener() {
+        detectedSubtitle = new TextView(this);
+        detectedSubtitle.setTextColor(0xBBFFFFFF);
+        detectedSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams dsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dsLp.topMargin = dp(4);
+        dsLp.bottomMargin = dp(12);
+        sessionBox.addView(detectedSubtitle, dsLp);
+
+        enterPipBtn = makeActionChip("Aktifkan Mode PiP Sekarang", 0xFF16A34A, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String raw = urlInput.getText().toString().trim();
-                if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
-                    Toast.makeText(MiniVideoPipActivity.this,
-                            "Masukkan URL video valid (http:// atau https://).", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                startVideo(Uri.parse(raw), "Stream Video", true);
+                triggerDetectedPip();
             }
         });
-
-        urlCard.addView(uTitle);
-        urlCard.addView(uDesc, makeSmallGapLp());
-        urlCard.addView(urlInput, makeInputGapLp());
-        urlCard.addView(playUrlBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        inner.addView(urlCard, makeCardLp());
-
-        // Card 3: Compatible External Video Apps
-        LinearLayout extCard = makeSectionCard();
-        TextView eTitle = makeCardTitle("3. Aplikasi Video Kompatibel PiP");
-        TextView eDesc = makeCardSubtitle("Buka aplikasi video yang terpasang untuk melanjutkan pemutaran dalam layar mini.");
-        compatibleAppsContainer = new LinearLayout(this);
-        compatibleAppsContainer.setOrientation(LinearLayout.VERTICAL);
-        populateCompatibleVideoApps();
-
-        extCard.addView(eTitle);
-        extCard.addView(eDesc, makeSmallGapLp());
-        extCard.addView(compatibleAppsContainer);
-        inner.addView(extCard, makeCardLp());
-
-        if (hasVideoLoaded) {
-            TextView resumeBtn = makeChip("Kembali ke Video Aktif", 0x44FFFFFF, new View.OnClickListener() {
-                @Override
-                public void onClick(View v) { showPlayerUi(); }
-            });
-            inner.addView(resumeBtn, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        }
-
-        scroll.addView(inner);
-        container.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        return container;
-    }
-
-    private LinearLayout makeSectionCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x1EFFFFFF);
-        bg.setCornerRadius(dp(20));
-        bg.setStroke(dp(1), 0x22FFFFFF);
-        card.setBackground(bg);
-        return card;
-    }
-
-    private LinearLayout.LayoutParams makeCardLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(14);
-        return lp;
-    }
-
-    private LinearLayout.LayoutParams makeSmallGapLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(12);
-        return lp;
-    }
-
-    private LinearLayout.LayoutParams makeInputGapLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        lp.bottomMargin = dp(10);
-        return lp;
+        epLp.bottomMargin = dp(8);
+        sessionBox.addView(enterPipBtn, epLp);
+
+        playPauseBtn = makeActionChip("Putar / Jeda Media", 0xFF2563EB, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (currentSession == null || !currentSession.fromMediaSession) {
+                    Toast.makeText(MiniVideoPipActivity.this,
+                            "Aktifkan Akses Notifikasi agar tombol Putar/Jeda terhubung.",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                VideoPlaybackDetector.togglePlayPause(
+                        MiniVideoPipActivity.this, currentSession.packageName);
+                refreshState();
+            }
+        });
+        sessionBox.addView(playPauseBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        boxLp.bottomMargin = dp(14);
+        card.addView(sessionBox, boxLp);
+
+        // Permissions section
+        TextView permHeader = new TextView(this);
+        permHeader.setTypeface(fontMedium);
+        permHeader.setText("Izin Deteksi Otomatis");
+        permHeader.setTextColor(0xDDFFFFFF);
+        permHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        phLp.bottomMargin = dp(8);
+        card.addView(permHeader, phLp);
+
+        accStatusBtn = makeActionChip("Aksesibilitas", 0x33FFFFFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSafeSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            }
+        });
+        LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        accLp.bottomMargin = dp(8);
+        card.addView(accStatusBtn, accLp);
+
+        notifStatusBtn = makeActionChip("Akses Notifikasi", 0x33FFFFFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSafeSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+            }
+        });
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        nLp.bottomMargin = dp(10);
+        card.addView(notifStatusBtn, nLp);
+
+        TextView note = new TextView(this);
+        note.setText("Catatan: Dukungan layar mini (PiP) otomatis mengikuti kebijakan aplikasi video di Android (misalnya YouTube, Chrome, VLC, MX Player, atau Galeri).");
+        note.setTextColor(0x8FFFFFFF);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteLp.bottomMargin = dp(12);
+        card.addView(note, noteLp);
+
+        // Footer buttons
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        TextView refreshBtn = makeActionChip("Perbarui", 0x33FFFFFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshState();
+            }
+        });
+        TextView closeBtn = makeActionChip("Tutup", 0x22FFFFFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        fl.rightMargin = dp(6);
+        LinearLayout.LayoutParams fr = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        fr.leftMargin = dp(6);
+        footer.addView(refreshBtn, fl);
+        footer.addView(closeBtn, fr);
+        card.addView(footer);
+
+        scroll.addView(card);
+        FrameLayout.LayoutParams scLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.gravity = Gravity.CENTER;
+        scLp.setMargins(dp(20), dp(36), dp(20), dp(36));
+        root.addView(scroll, scLp);
+
+        setContentView(root);
+        refreshState();
     }
 
-    private TextView makeCardTitle(String text) {
-        TextView tv = new TextView(this);
-        tv.setTypeface(fontBold);
-        tv.setText(text);
-        tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        return tv;
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshState();
     }
 
-    private TextView makeCardSubtitle(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(0xA6FFFFFF);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        return tv;
+    private void refreshState() {
+        String fgPkg = QuickAssistAccessibilityService.getCurrentForegroundPackage();
+        currentSession = VideoPlaybackDetector.detectBestSession(this, fgPkg);
+
+        boolean accOn = QuickAssistAccessibilityService.isConnected();
+        boolean notifOn = VideoPlaybackDetector.hasNotificationAccess(this);
+
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setCornerRadius(dp(12));
+
+        if (currentSession != null && currentSession.isPlaying) {
+            badgeBg.setColor(0xFF16A34A);
+            statusBadge.setText("MEMUTAR");
+            detectedTitle.setText(currentSession.appName);
+            detectedSubtitle.setText(TextUtils.isEmpty(currentSession.title)
+                    ? "Pemutaran aktif terdeteksi. Siap masuk layar mini (PiP)."
+                    : currentSession.title);
+            enterPipBtn.setVisibility(View.VISIBLE);
+            playPauseBtn.setVisibility(currentSession.fromMediaSession ? View.VISIBLE : View.GONE);
+            playPauseBtn.setText("Jeda Media");
+        } else if (currentSession != null) {
+            badgeBg.setColor(0xFFD97706);
+            statusBadge.setText("TERDETEKSI");
+            detectedTitle.setText(currentSession.appName);
+            detectedSubtitle.setText(currentSession.fromMediaSession
+                    ? (TextUtils.isEmpty(currentSession.title)
+                            ? "Media sedang dijeda. Ketuk PiP untuk melanjutkan ke layar mini."
+                            : currentSession.title + " (Dijeda)")
+                    : "Aplikasi video terdeteksi di layar aktif. Putar video lalu ketuk Mini PiP.");
+            enterPipBtn.setVisibility(View.VISIBLE);
+            playPauseBtn.setVisibility(currentSession.fromMediaSession ? View.VISIBLE : View.GONE);
+            playPauseBtn.setText("Lanjutkan Putar");
+        } else {
+            badgeBg.setColor(0x44FFFFFF);
+            statusBadge.setText("SIAGA");
+            detectedTitle.setText("Belum ada video aktif");
+            detectedSubtitle.setText("Putar video di aplikasi mana pun (YouTube, Chrome, VLC, dll.), lalu ketuk Mini PiP pada tombol melayang Aksesibilitas.");
+            enterPipBtn.setVisibility(View.GONE);
+            playPauseBtn.setVisibility(View.GONE);
+        }
+        statusBadge.setBackground(badgeBg);
+        statusBadge.setTextColor(Color.WHITE);
+
+        stylePermissionButton(accStatusBtn,
+                accOn ? "Aksesibilitas: AKTIF" : "Aktifkan Aksesibilitas (Wajib)",
+                accOn ? 0x9916A34A : 0xCC2563EB);
+        stylePermissionButton(notifStatusBtn,
+                notifOn ? "Akses Notifikasi: AKTIF" : "Aktifkan Akses Notifikasi (Deteksi Judul & Play)",
+                notifOn ? 0x9916A34A : 0x33FFFFFF);
     }
 
-    private TextView makeChip(String text, int bgColor, View.OnClickListener click) {
+    private void stylePermissionButton(TextView btn, String text, int color) {
+        btn.setText(text);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), 0x26FFFFFF);
+        btn.setBackground(bg);
+    }
+
+    private TextView makeActionChip(String text, int color, View.OnClickListener click) {
         TextView tv = new TextView(this);
         tv.setTypeface(fontMedium);
         tv.setText(text);
@@ -361,7 +308,7 @@ public class MiniVideoPipActivity extends Activity {
         tv.setMinimumHeight(dp(48));
         tv.setPadding(dp(12), dp(8), dp(12), dp(8));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgColor);
+        bg.setColor(color);
         bg.setCornerRadius(dp(16));
         bg.setStroke(dp(1), 0x26FFFFFF);
         tv.setBackground(bg);
@@ -369,254 +316,37 @@ public class MiniVideoPipActivity extends Activity {
         return tv;
     }
 
-    private void populateCompatibleVideoApps() {
-        compatibleAppsContainer.removeAllViews();
-        PackageManager pm = getPackageManager();
-        Map<String, String> found = new LinkedHashMap<>();
-
-        String[] knownVideoPkgs = new String[] {
-                "com.google.android.youtube",
-                "org.videolan.vlc",
-                "com.mxtech.videoplayer.ad",
-                "com.mxtech.videoplayer.pro",
-                "com.netflix.mediaclient",
-                "com.disney.disneyplus",
-                "com.vidio.android",
-                "com.google.android.apps.photos",
-                "com.android.chrome"
-        };
-        for (String pkg : knownVideoPkgs) {
-            Intent launch = pm.getLaunchIntentForPackage(pkg);
-            if (launch != null) {
-                try {
-                    String label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
-                    found.put(pkg, label);
-                } catch (Exception ignored) {
+    private void triggerDetectedPip() {
+        if (QuickAssistAccessibilityService.triggerAutoPipIfRunning()) {
+            finish();
+            return;
+        }
+        if (currentSession != null) {
+            try {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(currentSession.packageName);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(launch);
+                    Toast.makeText(this,
+                            "Aktifkan Aksesibilitas agar PiP otomatis terpanggil saat tombol melayang diketuk.",
+                            Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
                 }
+            } catch (Exception ignored) {
             }
         }
-
-        // Also detect any apps that can handle video/mp4 playback
-        Intent viewVideo = new Intent(Intent.ACTION_VIEW);
-        viewVideo.setDataAndType(Uri.parse("content://media/external/video/media"), "video/*");
-        List<ResolveInfo> resolved = pm.queryIntentActivities(viewVideo, 0);
-        for (ResolveInfo ri : resolved) {
-            String pkg = ri.activityInfo.packageName;
-            if (!pkg.equals(getPackageName()) && !found.containsKey(pkg) && found.size() < 8) {
-                found.put(pkg, ri.loadLabel(pm).toString());
-            }
-        }
-
-        if (found.isEmpty()) {
-            TextView none = makeCardSubtitle("Belum ada aplikasi pemutar video eksternal yang terdeteksi.");
-            compatibleAppsContainer.addView(none);
-            return;
-        }
-
-        for (final Map.Entry<String, String> entry : found.entrySet()) {
-            TextView btn = makeChip("Buka " + entry.getValue(), 0x33FFFFFF, new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Intent launch = getPackageManager().getLaunchIntentForPackage(entry.getKey());
-                    if (launch != null) {
-                        startActivity(launch);
-                    }
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-            lp.bottomMargin = dp(8);
-            compatibleAppsContainer.addView(btn, lp);
-        }
+        openSafeSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
     }
 
-    private void openVideoDocumentPicker() {
+    private void openSafeSettings(String action) {
         try {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("video/*");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivityForResult(intent, REQ_PICK_VIDEO);
+            startActivity(new Intent(action));
         } catch (Exception e) {
-            Toast.makeText(this, "Tidak dapat membuka pemilih video.", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_VIDEO && resultCode == RESULT_OK && data != null) {
-            Uri uri = data.getData();
-            if (uri != null) {
-                try {
-                    getContentResolver().takePersistableUriPermission(
-                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Exception ignored) {
-                }
-                startVideo(uri, "Video Lokal", false);
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
             }
-        }
-    }
-
-    private void setupVideoCallbacks() {
-        videoView.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-            @Override
-            public void onPrepared(MediaPlayer mp) {
-                videoWidth = Math.max(1, mp.getVideoWidth());
-                videoHeight = Math.max(1, mp.getVideoHeight());
-                mp.setLooping(true);
-                videoView.start();
-                isPlaying = true;
-                updatePlayPauseLabel();
-            }
-        });
-        videoView.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-            @Override
-            public boolean onError(MediaPlayer mp, int what, int extra) {
-                Toast.makeText(MiniVideoPipActivity.this,
-                        "Video tidak dapat diputar. Coba format MP4 atau URL lain.", Toast.LENGTH_LONG).show();
-                showPickerUi();
-                return true;
-            }
-        });
-    }
-
-    private void startVideo(Uri uri, String label, boolean isStream) {
-        activeUri = uri;
-        hasVideoLoaded = true;
-        statusLabel.setText(label + (isStream ? " · Online" : ""));
-        showPlayerUi();
-        try {
-            videoView.setVideoURI(uri);
-            videoView.start();
-            isPlaying = true;
-            updatePlayPauseLabel();
-        } catch (Exception e) {
-            Toast.makeText(this, "Gagal memuat video.", Toast.LENGTH_SHORT).show();
-            showPickerUi();
-        }
-    }
-
-    private void showPickerUi() {
-        pickerPanel.setVisibility(View.VISIBLE);
-        playerControls.setVisibility(View.GONE);
-        statusLabel.setVisibility(View.GONE);
-    }
-
-    private void showPlayerUi() {
-        pickerPanel.setVisibility(View.GONE);
-        if (!inPipMode) {
-            playerControls.setVisibility(View.VISIBLE);
-            statusLabel.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private void togglePlayPause() {
-        if (!hasVideoLoaded) return;
-        if (videoView.isPlaying()) {
-            videoView.pause();
-            isPlaying = false;
-        } else {
-            videoView.start();
-            isPlaying = true;
-        }
-        updatePlayPauseLabel();
-    }
-
-    private void seekBy(int deltaMs) {
-        if (!hasVideoLoaded) return;
-        try {
-            int next = Math.max(0, Math.min(videoView.getDuration(), videoView.getCurrentPosition() + deltaMs));
-            videoView.seekTo(next);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void updatePlayPauseLabel() {
-        if (playPauseBtn != null) {
-            playPauseBtn.setText(isPlaying ? "Jeda" : "Putar");
-        }
-    }
-
-    private Rational computePipRatio() {
-        float raw = (float) videoWidth / (float) Math.max(1, videoHeight);
-        // Clamp to Android's valid PiP aspect ratio range [0.42 .. 2.39]
-        float clamped = Math.max(0.45f, Math.min(2.35f, raw));
-        int num = Math.round(clamped * 100f);
-        return new Rational(num, 100);
-    }
-
-    private void enterPipNow() {
-        if (!hasVideoLoaded) {
-            Toast.makeText(this, "Pilih atau putar video terlebih dahulu.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-            Toast.makeText(this, "Perangkat ini tidak mendukung mode Picture-in-Picture.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
-                    .setAspectRatio(computePipRatio());
-            enterPictureInPictureMode(builder.build());
-        } catch (Exception e) {
-            Toast.makeText(this, "Mode PiP tidak didukung atau dinonaktifkan di Setelan Aplikasi.", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (hasVideoLoaded && videoView.isPlaying()) {
-            enterPipNow();
-        }
-    }
-
-    @Override
-    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        inPipMode = isInPictureInPictureMode;
-        if (isInPictureInPictureMode) {
-            pickerPanel.setVisibility(View.GONE);
-            playerControls.setVisibility(View.GONE);
-            statusLabel.setVisibility(View.GONE);
-        } else if (hasVideoLoaded) {
-            playerControls.setVisibility(View.VISIBLE);
-            statusLabel.setVisibility(View.VISIBLE);
-        } else {
-            showPickerUi();
-        }
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleIncomingIntent(intent);
-    }
-
-    private void handleIncomingIntent(Intent intent) {
-        if (intent == null) {
-            showPickerUi();
-            return;
-        }
-        boolean autoPip = intent.getBooleanExtra(EXTRA_AUTO_PIP, false);
-        if (hasVideoLoaded && autoPip) {
-            showPlayerUi();
-            enterPipNow();
-        } else if (intent.getData() != null) {
-            startVideo(intent.getData(), "Video", false);
-        } else if (!hasVideoLoaded) {
-            showPickerUi();
-        }
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        try {
-            videoView.stopPlayback();
-        } catch (Exception ignored) {
         }
     }
 }

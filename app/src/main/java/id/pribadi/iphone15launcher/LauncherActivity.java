@@ -1417,7 +1417,16 @@ public class LauncherActivity extends Activity {
         assistRow.addView(makeGlassChip("Mini PiP", 0x551E3A8A, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startActivity(new Intent(LauncherActivity.this, MiniVideoPipActivity.class));
+                VideoPlaybackDetector.DetectedSession detected =
+                        VideoPlaybackDetector.detectBestSession(
+                                LauncherActivity.this,
+                                QuickAssistAccessibilityService.getCurrentForegroundPackage());
+                if (detected != null && QuickAssistAccessibilityService.isConnected()) {
+                    animateSheetHide(controlCenterSheet);
+                    QuickAssistAccessibilityService.triggerAutoPipIfRunning();
+                } else {
+                    startActivity(new Intent(LauncherActivity.this, MiniVideoPipActivity.class));
+                }
             }
         }), arItem);
 

@@ -14,6 +14,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -52,9 +55,14 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private WindowManager.LayoutParams menuParams;
     private TextView muteBtn;
     private TextView volPctBadge;
+    private LinearLayout pipBtnContainer;
+    private TextView pipBtnLabel;
+    private View pipIndicatorDot;
     private TextView gpsToggleBtn;
     private View gpsIndicatorDot;
     private boolean menuExpanded = false;
+    private volatile String foregroundPackage = "";
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final Typeface fontMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Typeface fontBold = Typeface.create("sans-serif-medium", Typeface.BOLD);
@@ -68,6 +76,20 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (svc != null) {
             svc.toggleMenu();
         }
+    }
+
+    public static String getCurrentForegroundPackage() {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        return svc != null ? svc.foregroundPackage : "";
+    }
+
+    public static boolean triggerAutoPipIfRunning() {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null) {
+            svc.triggerAutoPipNow();
+            return true;
+        }
+        return false;
     }
 
     // Crisp vector icon for the floating bubble & panel buttons
@@ -170,36 +192,43 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (windowManager == null || bubbleContainer != null) return;
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int bubbleSize = dp(52);
-        int defaultX = dm.widthPixels - bubbleSize - dp(8);
+        int touchSize = dp(48);
+        int visualSize = dp(36);
+        int defaultX = dm.widthPixels - touchSize - dp(2);
         int defaultY = Math.round(dm.heightPixels * 0.46f);
 
         int savedX = prefs.getInt(KEY_BUBBLE_X, defaultX);
         int savedY = prefs.getInt(KEY_BUBBLE_Y, defaultY);
 
         bubbleParams = new WindowManager.LayoutParams(
-                bubbleSize,
-                bubbleSize,
+                touchSize,
+                touchSize,
                 overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         bubbleParams.gravity = Gravity.TOP | Gravity.START;
-        bubbleParams.x = clamp(savedX, dp(4), Math.max(dp(4), dm.widthPixels - bubbleSize - dp(4)));
-        bubbleParams.y = clamp(savedY, dp(48), Math.max(dp(48), dm.heightPixels - bubbleSize - dp(64)));
+        bubbleParams.x = clamp(savedX, 0, Math.max(0, dm.widthPixels - touchSize));
+        bubbleParams.y = clamp(savedY, dp(48), Math.max(dp(48), dm.heightPixels - touchSize - dp(64)));
 
         bubbleContainer = new FrameLayout(this);
+
+        FrameLayout visualCircle = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(0xD91E3A8A); // Dark translucent blue matching screenshot
         bg.setStroke(dp(1), 0x44FFFFFF);
-        bubbleContainer.setBackground(bg);
-        bubbleContainer.setElevation(dp(6));
+        visualCircle.setBackground(bg);
+        visualCircle.setElevation(dp(4));
 
         AssistGlyphView icon = new AssistGlyphView(this, "speaker", 0xEEFFFFFF);
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(26), dp(26));
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(18), dp(18));
         iconLp.gravity = Gravity.CENTER;
-        bubbleContainer.addView(icon, iconLp);
+        visualCircle.addView(icon, iconLp);
+
+        FrameLayout.LayoutParams vcLp = new FrameLayout.LayoutParams(visualSize, visualSize);
+        vcLp.gravity = Gravity.CENTER;
+        bubbleContainer.addView(visualCircle, vcLp);
 
         // Small green badge dot shown when Fake GPS is ON
         bubbleGpsDot = new View(this);
@@ -209,13 +238,13 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         dotBg.setStroke(dp(1), 0xFF0F172A);
         bubbleGpsDot.setBackground(dotBg);
         bubbleGpsDot.setVisibility(View.GONE);
-        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(11), dp(11));
+        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(8), dp(8));
         dotLp.gravity = Gravity.TOP | Gravity.END;
-        dotLp.setMargins(0, dp(3), dp(3), 0);
+        dotLp.setMargins(0, dp(6), dp(6), 0);
         bubbleContainer.addView(bubbleGpsDot, dotLp);
 
         bubbleContainer.setContentDescription("Pintasan Aksesibilitas Volume, PiP, dan Fake GPS");
-        setupBubbleTouch(bubbleSize);
+        setupBubbleTouch(touchSize);
 
         try {
             windowManager.addView(bubbleContainer, bubbleParams);
@@ -344,23 +373,55 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         dLp1.bottomMargin = dp(6);
         menuPanel.addView(div1, dLp1);
 
-        // --- SECTION 2: MINI VIDEO PLAYER (PiP) ---
-        LinearLayout pipBtn = makeIconPillButton("pip", "Mini PiP", 0xCC1E3A8A, new View.OnClickListener() {
+        // --- SECTION 2: MINI VIDEO PLAYER (AUTO-DETECT PiP) ---
+        pipBtnContainer = new LinearLayout(this);
+        pipBtnContainer.setOrientation(LinearLayout.VERTICAL);
+        pipBtnContainer.setGravity(Gravity.CENTER);
+        pipBtnContainer.setMinimumHeight(dp(48));
+        pipBtnContainer.setPadding(dp(4), dp(6), dp(4), dp(6));
+        GradientDrawable pipBg = new GradientDrawable();
+        pipBg.setColor(0xCC1E3A8A);
+        pipBg.setCornerRadius(dp(14));
+        pipBtnContainer.setBackground(pipBg);
+
+        LinearLayout pipTop = new LinearLayout(this);
+        pipTop.setOrientation(LinearLayout.HORIZONTAL);
+        pipTop.setGravity(Gravity.CENTER);
+        AssistGlyphView pipIcon = new AssistGlyphView(this, "pip", Color.WHITE);
+        LinearLayout.LayoutParams pipIconLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        pipIconLp.rightMargin = dp(4);
+        pipTop.addView(pipIcon, pipIconLp);
+
+        pipIndicatorDot = new View(this);
+        GradientDrawable pdBg = new GradientDrawable();
+        pdBg.setShape(GradientDrawable.OVAL);
+        pdBg.setColor(0xFF64748B);
+        pipIndicatorDot.setBackground(pdBg);
+        pipTop.addView(pipIndicatorDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        pipBtnContainer.addView(pipTop);
+
+        pipBtnLabel = new TextView(this);
+        pipBtnLabel.setTypeface(fontBold);
+        pipBtnLabel.setText("Mini PiP");
+        pipBtnLabel.setTextColor(Color.WHITE);
+        pipBtnLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        pipBtnLabel.setGravity(Gravity.CENTER);
+        pipBtnContainer.addView(pipBtnLabel);
+
+        pipBtnContainer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                collapseMenu();
-                try {
-                    Intent i = new Intent(QuickAssistAccessibilityService.this, MiniVideoPipActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    i.putExtra(MiniVideoPipActivity.EXTRA_AUTO_PIP, true);
-                    startActivity(i);
-                } catch (Exception e) {
-                    Toast.makeText(QuickAssistAccessibilityService.this,
-                            "Tidak dapat membuka Mini Video Player.", Toast.LENGTH_SHORT).show();
-                }
+                triggerAutoPipNow();
             }
         });
-        menuPanel.addView(pipBtn, makeBtnLp(5));
+        pipBtnContainer.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openAutoPipStatusScreen();
+                return true;
+            }
+        });
+        menuPanel.addView(pipBtnContainer, makeBtnLp(5));
 
         // --- SECTION 3: FAKE GPS ON/OFF ---
         LinearLayout gpsRow = new LinearLayout(this);
@@ -510,9 +571,9 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private void positionMenuNearBubble() {
         if (bubbleParams == null || menuParams == null) return;
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int bubbleSize = dp(52);
+        int bubbleSize = dp(48);
         int panelW = dp(92);
-        int gap = dp(8);
+        int gap = dp(6);
         int estPanelH = dp(330);
 
         boolean bubbleOnRight = (bubbleParams.x + bubbleSize / 2) >= (dm.widthPixels / 2);
@@ -577,6 +638,75 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         refreshMenuState();
     }
 
+    private void triggerAutoPipNow() {
+        collapseMenu();
+        final VideoPlaybackDetector.DetectedSession session =
+                VideoPlaybackDetector.detectBestSession(this, foregroundPackage);
+
+        if (session == null) {
+            Toast.makeText(this,
+                    "Belum ada video aktif. Putar video dulu, lalu ketuk Mini PiP.",
+                    Toast.LENGTH_SHORT).show();
+            openAutoPipStatusScreen();
+            return;
+        }
+
+        final String detail = TextUtils.isEmpty(session.title)
+                ? session.appName
+                : session.appName + " · " + session.title;
+
+        // Resume paused media session so Android keeps playback active in PiP
+        if (session.fromMediaSession && !session.isPlaying) {
+            VideoPlaybackDetector.resumePlaybackIfPaused(this, session.packageName);
+        }
+
+        boolean inForeground = session.packageName.equals(foregroundPackage);
+        if (inForeground) {
+            long delay = (session.fromMediaSession && !session.isPlaying) ? 180L : 60L;
+            Toast.makeText(this, "Mode PiP: " + detail, Toast.LENGTH_SHORT).show();
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
+                    if (!ok) {
+                        openAutoPipStatusScreen();
+                    }
+                }
+            }, delay);
+        } else {
+            // Video is playing in another app: bring it forward first, then trigger Home for PiP
+            try {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(session.packageName);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(launch);
+                    Toast.makeText(this, "Mode PiP: " + detail, Toast.LENGTH_SHORT).show();
+                    mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            performGlobalAction(GLOBAL_ACTION_HOME);
+                        }
+                    }, 520L);
+                } else {
+                    openAutoPipStatusScreen();
+                }
+            } catch (Exception e) {
+                openAutoPipStatusScreen();
+            }
+        }
+    }
+
+    private void openAutoPipStatusScreen() {
+        collapseMenu();
+        try {
+            Intent i = new Intent(this, MiniVideoPipActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Tidak dapat membuka status Auto-PiP.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void openFakeGpsConfig(boolean showHint) {
         collapseMenu();
         try {
@@ -601,6 +731,36 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             mb.setColor(muted ? 0xCCDC2626 : 0xCC272A30);
             mb.setCornerRadius(dp(14));
             muteBtn.setBackground(mb);
+        }
+
+        if (pipBtnContainer != null && pipBtnLabel != null && pipIndicatorDot != null) {
+            VideoPlaybackDetector.DetectedSession detected =
+                    VideoPlaybackDetector.detectBestSession(this, foregroundPackage);
+            int dotColor;
+            int bgColor;
+            String label;
+            if (detected != null && detected.isPlaying) {
+                dotColor = 0xFF22C55E; // Active video playing now
+                bgColor = 0xCC1D4ED8;
+                label = "PiP ON";
+            } else if (detected != null) {
+                dotColor = 0xFFF59E0B; // Compatible video app detected (paused/foreground)
+                bgColor = 0xCC1E3A8A;
+                label = "Mini PiP";
+            } else {
+                dotColor = 0xFF64748B; // Idle
+                bgColor = 0xCC272A30;
+                label = "Mini PiP";
+            }
+            GradientDrawable pd = new GradientDrawable();
+            pd.setShape(GradientDrawable.OVAL);
+            pd.setColor(dotColor);
+            pipIndicatorDot.setBackground(pd);
+            GradientDrawable pb = new GradientDrawable();
+            pb.setColor(bgColor);
+            pb.setCornerRadius(dp(14));
+            pipBtnContainer.setBackground(pb);
+            pipBtnLabel.setText(label);
         }
 
         boolean gpsOn = FakeGpsManager.isEnabled(this);
@@ -634,7 +794,23 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Not needed — service strictly provides the user-activated floating shortcut.
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+        CharSequence pkgCs = event.getPackageName();
+        if (pkgCs == null) return;
+        String pkg = pkgCs.toString();
+        if (TextUtils.isEmpty(pkg)
+                || pkg.equals("com.android.systemui")
+                || pkg.contains("inputmethod")
+                || pkg.contains("keyboard")
+                || pkg.equals(getPackageName())) {
+            return;
+        }
+        foregroundPackage = pkg;
+        if (menuExpanded) {
+            refreshMenuState();
+        }
     }
 
     @Override
@@ -657,6 +833,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private void cleanupOverlays() {
         connected = false;
         instanceRef.clear();
+        mainHandler.removeCallbacksAndMessages(null);
         FakeGpsManager.removeListener(this);
         collapseMenu();
         if (windowManager != null && bubbleContainer != null) {

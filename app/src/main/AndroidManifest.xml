@@ -30,11 +30,9 @@
         </activity>
         <activity
             android:name=".MiniVideoPipActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:exported="false"
-            android:launchMode="singleTask"
-            android:supportsPictureInPicture="true"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name=".FakeGpsConfigActivity"
             android:exported="false"
