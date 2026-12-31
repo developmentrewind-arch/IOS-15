@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -18,19 +19,18 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
 
 /**
  * Clean Accessibility-only control hub (not a HOME launcher).
  * Lets the user enable the floating Accessibility shortcut and quickly access
  * Volume, Auto-PiP, Fake GPS, and OS Box Wi-Fi & Network window.
  */
-public class AccessibilityHubActivity extends Activity implements FakeGpsManager.StatusListener {
+public class AccessibilityHubActivity extends Activity
+        implements FakeGpsManager.StatusListener, GitHubAutoUpdater.Listener {
 
     private AudioManager audioManager;
     private TextView accStatusBadge;
@@ -39,15 +39,21 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
     private TextView gpsStatusTv;
     private TextView gpsToggleBtn;
     private TextView wifiStatusTv;
-    private TextView ssStatusBadge;
-    private TextView ssInfoTv;
+    private TextView updBadgeTv;
+    private TextView updStatusTv;
+    private TextView updNotesTv;
+    private ProgressBar updProgressBar;
+    private TextView updAutoToggleBtn;
+    private TextView updWifiToggleBtn;
+    private TextView updPrimaryBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Safety cleanup: remove legacy Touch Exploration opt-in preference
-        SilentScreenshotHelper.clearLegacyTouchExplorationPref(this);
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (GitHubAutoUpdater.isAutoUpdateEnabled(this)) {
+            UpdateCheckJobService.schedule(this);
+        }
         configureEdgeToEdge();
         buildUi();
     }
@@ -177,56 +183,6 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
         });
         accCard.addView(accActionBtn);
         content.addView(accCard, cardLp());
-
-        // Card 1B: Safe Silent Screenshot (never alters normal touchscreen behavior)
-        LinearLayout ssCard = makeCard(0xFF1A1936, 0x44818CF8);
-        LinearLayout ssTop = new LinearLayout(this);
-        ssTop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView ssTitle = new TextView(this);
-        ssTitle.setTypeface(OsBoxModels.fontBold());
-        ssTitle.setText("Screenshot Senyap (Aman)");
-        ssTitle.setTextColor(Color.WHITE);
-        ssTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        ssTop.addView(ssTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        ssStatusBadge = new TextView(this);
-        ssStatusBadge.setTypeface(OsBoxModels.fontBold());
-        ssStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        ssStatusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        ssTop.addView(ssStatusBadge);
-        ssCard.addView(ssTop);
-
-        ssInfoTv = OsBoxAppFactory.makeMuted(this, "Memeriksa status screenshot senyap...");
-        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        siLp.topMargin = dp(6);
-        siLp.bottomMargin = dp(10);
-        ssCard.addView(ssInfoTv, siLp);
-
-        TextView ssHint = OsBoxAppFactory.makeMuted(this,
-                "Mode Eksplorasi Sentuh & pengambilalihan gestur layar telah DINONAKTIFKAN permanen agar layar sentuh HP Anda selalu normal. Screenshot senyap (tanpa bunyi/notifikasi) dapat dipicu lewat tombol di bawah, tombol SS Senyap di menu melayang, atau tekan lama tombol melayang.");
-        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        shLp.bottomMargin = dp(12);
-        ssCard.addView(ssHint, shLp);
-
-        LinearLayout ssRow = new LinearLayout(this);
-        ssRow.setOrientation(LinearLayout.HORIZONTAL);
-        ssRow.addView(makeButton("Ambil SS Senyap", 0xFF4F46E5, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                runSilentScreenshotTest();
-            }
-        }), halfLp(true));
-        ssRow.addView(makeButton("Setelan Aksesibilitas", 0xFF334155, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
-                        new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            }
-        }), halfLp(false));
-        ssCard.addView(ssRow);
-        content.addView(ssCard, cardLp());
 
         // Card 2: OS Box Wi-Fi & Network Window
         LinearLayout netCard = makeCard(0xFF102A2E, 0x442DD4BF);
@@ -367,7 +323,7 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
             }
         });
         gpsRow.addView(gpsToggleBtn, halfLp(true));
-        gpsRow.addView(makeButton("Atur Lokasi", 0xFF334155, new View.OnClickListener() {
+        gpsRow.addView(makeButton("Cari Lokasi", 0xFF334155, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
@@ -376,6 +332,98 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
         }), halfLp(false));
         gpsCard.addView(gpsRow);
         content.addView(gpsCard, cardLp());
+
+        // Card 6: Auto-Update from GitHub Releases
+        LinearLayout updCard = makeCard(0xFF141E33, 0x4460A5FA);
+        LinearLayout updTop = new LinearLayout(this);
+        updTop.setGravity(Gravity.CENTER_VERTICAL);
+        TextView updTitle = new TextView(this);
+        updTitle.setTypeface(OsBoxModels.fontBold());
+        updTitle.setText("Pembaruan Otomatis (GitHub)");
+        updTitle.setTextColor(Color.WHITE);
+        updTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        updTop.addView(updTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        updBadgeTv = new TextView(this);
+        updBadgeTv.setTypeface(OsBoxModels.fontBold());
+        updBadgeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        updBadgeTv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        updTop.addView(updBadgeTv);
+        updCard.addView(updTop);
+
+        updStatusTv = OsBoxAppFactory.makeMuted(this, "Memeriksa versi...");
+        LinearLayout.LayoutParams usLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        usLp.topMargin = dp(6);
+        updCard.addView(updStatusTv, usLp);
+
+        updNotesTv = OsBoxAppFactory.makeMuted(this, "");
+        updNotesTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        updNotesTv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        unLp.topMargin = dp(4);
+        updCard.addView(updNotesTv, unLp);
+
+        updProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updProgressBar.setMax(100);
+        updProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams upbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        upbLp.topMargin = dp(8);
+        updCard.addView(updProgressBar, upbLp);
+
+        LinearLayout updToggleRow = new LinearLayout(this);
+        updToggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams utrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        utrLp.topMargin = dp(10);
+        utrLp.bottomMargin = dp(8);
+
+        updAutoToggleBtn = makeButton("Auto-Cek: ON", 0xFF1D4ED8, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !GitHubAutoUpdater.isAutoUpdateEnabled(AccessibilityHubActivity.this);
+                GitHubAutoUpdater.setAutoUpdateEnabled(AccessibilityHubActivity.this, next);
+                refreshUpdateUi(GitHubAutoUpdater.getSnapshot(AccessibilityHubActivity.this));
+            }
+        });
+        updToggleRow.addView(updAutoToggleBtn, halfLp(true));
+
+        updWifiToggleBtn = makeButton("Wi-Fi Saja: ON", 0xFF0F766E, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !GitHubAutoUpdater.isWifiOnly(AccessibilityHubActivity.this);
+                GitHubAutoUpdater.setWifiOnly(AccessibilityHubActivity.this, next);
+                refreshUpdateUi(GitHubAutoUpdater.getSnapshot(AccessibilityHubActivity.this));
+            }
+        });
+        updToggleRow.addView(updWifiToggleBtn, halfLp(false));
+        updCard.addView(updToggleRow, utrLp);
+
+        LinearLayout updActionRow = new LinearLayout(this);
+        updActionRow.setOrientation(LinearLayout.HORIZONTAL);
+        updActionRow.addView(makeButton("Cek Update", 0xFF334155, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                GitHubAutoUpdater.checkAndUpdate(AccessibilityHubActivity.this, true, false, false, null);
+            }
+        }), halfLp(true));
+
+        updPrimaryBtn = makeButton("Update Otomatis", 0xFF2563EB, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!GitHubAutoUpdater.canInstallPackages(AccessibilityHubActivity.this)) {
+                    OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
+                            GitHubAutoUpdater.createInstallPermissionIntent(AccessibilityHubActivity.this));
+                    return;
+                }
+                GitHubAutoUpdater.downloadAndInstallSavedUpdate(AccessibilityHubActivity.this);
+            }
+        });
+        updActionRow.addView(updPrimaryBtn, halfLp(false));
+        updCard.addView(updActionRow);
+        content.addView(updCard, cardLp());
 
         scroll.addView(content);
         outer.addView(scroll, new LinearLayout.LayoutParams(
@@ -436,27 +484,6 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
         OsBoxAppFactory.safeStart(this, i);
     }
 
-    private void runSilentScreenshotTest() {
-        if (!QuickAssistAccessibilityService.isConnected()) {
-            if (ssInfoTv != null) {
-                ssInfoTv.setText("Aktifkan Layanan Aksesibilitas terlebih dahulu agar screenshot senyap dapat berjalan.");
-            }
-            OsBoxAppFactory.safeStart(this, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            return;
-        }
-        boolean started = QuickAssistAccessibilityService.triggerSilentScreenshotIfRunning(
-                new SilentScreenshotHelper.CaptureListener() {
-                    @Override
-                    public void onCaptureFinished(boolean success, String statusMessage) {
-                        if (isFinishing() || isDestroyed()) return;
-                        refreshStatus();
-                    }
-                });
-        if (!started && ssInfoTv != null) {
-            ssInfoTv.setText("Layanan screenshot belum siap. Matikan lalu aktifkan ulang Aksesibilitas.");
-        }
-    }
-
     private void adjustVol(int dir) {
         if (audioManager == null) return;
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
@@ -498,35 +525,6 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
                     this, accOn ? 0xFF16A34A : 0xFF2563EB, 14, 0x26FFFFFF, 1));
         }
 
-        if (ssStatusBadge != null && ssInfoTv != null) {
-            boolean api30 = SilentScreenshotHelper.isSilentApiSupported();
-            String badgeText;
-            int badgeColor;
-            if (!accOn) {
-                badgeText = "NONAKTIF";
-                badgeColor = 0xFFD97706;
-            } else if (api30) {
-                badgeText = "SIAP";
-                badgeColor = 0xFF16A34A;
-            } else {
-                badgeText = "FALLBACK";
-                badgeColor = 0xFFD97706;
-            }
-            ssStatusBadge.setText(badgeText);
-            ssStatusBadge.setTextColor(Color.WHITE);
-            ssStatusBadge.setBackground(OsBoxModels.roundRect(this, badgeColor, 12, 0, 0));
-
-            int count = SilentScreenshotHelper.getCaptureCount(this);
-            long lastMs = SilentScreenshotHelper.getLastCaptureTimeMs(this);
-            String lastStatus = SilentScreenshotHelper.getLastStatus(this);
-            String timePart = "";
-            if (lastMs > 0L) {
-                String hhmm = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(lastMs));
-                timePart = " · Terakhir " + hhmm;
-            }
-            ssInfoTv.setText("Tersimpan: " + count + " foto" + timePart + "\n" + lastStatus);
-        }
-
         if (wifiStatusTv != null) {
             wifiStatusTv.setText(isWifiConnected()
                     ? "Status: Wi-Fi terhubung · Ketuk untuk buka kontrol di jendela OS Box."
@@ -554,6 +552,119 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
             gpsToggleBtn.setBackground(OsBoxModels.roundRect(
                     this, gpsOn ? 0xFFDC2626 : 0xFF15803D, 14, 0x26FFFFFF, 1));
         }
+
+        refreshUpdateUi(GitHubAutoUpdater.getSnapshot(this));
+    }
+
+    private void refreshUpdateUi(GitHubAutoUpdater.Snapshot snap) {
+        if (isFinishing() || isDestroyed() || updBadgeTv == null || updStatusTv == null) return;
+
+        String verInfo = "Versi terpasang: v" + GitHubAutoUpdater.getInstalledVersionName(this)
+                + " (Build " + GitHubAutoUpdater.getInstalledVersionCode(this) + ")";
+        String badge;
+        int badgeColor;
+        boolean showProgress = false;
+        String primaryText = "Update Sekarang";
+        int primaryColor = 0xFF2563EB;
+
+        switch (snap.state) {
+            case CHECKING:
+                badge = "CEK...";
+                badgeColor = 0xFF2563EB;
+                primaryText = "Mengecek...";
+                break;
+            case UP_TO_DATE:
+                badge = "TERBARU";
+                badgeColor = 0xFF16A34A;
+                primaryText = "Sudah Terbaru";
+                primaryColor = 0xFF334155;
+                break;
+            case UPDATE_AVAILABLE:
+                badge = "UPDATE";
+                badgeColor = 0xFF2563EB;
+                primaryText = GitHubAutoUpdater.canInstallPackages(this)
+                        ? "Unduh & Pasang" : "Izinkan Install";
+                primaryColor = GitHubAutoUpdater.canInstallPackages(this)
+                        ? 0xFF16A34A : 0xFFD97706;
+                break;
+            case DOWNLOADING:
+                badge = snap.progressPct + "%";
+                badgeColor = 0xFF0284C7;
+                showProgress = true;
+                primaryText = "Mengunduh...";
+                break;
+            case READY_TO_INSTALL:
+                badge = "SIAP";
+                badgeColor = 0xFF16A34A;
+                primaryText = "Pasang Update";
+                primaryColor = 0xFF16A34A;
+                break;
+            case INSTALLING:
+                badge = "PASANG";
+                badgeColor = 0xFF16A34A;
+                showProgress = true;
+                primaryText = "Memasang...";
+                break;
+            case NEEDS_PERMISSION:
+                badge = "IZIN";
+                badgeColor = 0xFFD97706;
+                primaryText = "Izinkan Install";
+                primaryColor = 0xFFD97706;
+                break;
+            case ERROR:
+                badge = "INFO";
+                badgeColor = 0xFFDC2626;
+                primaryText = "Coba Update";
+                break;
+            default:
+                badge = "SIAP";
+                badgeColor = 0xFF475569;
+                primaryText = GitHubAutoUpdater.canInstallPackages(this)
+                        ? "Update Sekarang" : "Izinkan Install";
+                break;
+        }
+
+        updBadgeTv.setText(badge);
+        updBadgeTv.setTextColor(Color.WHITE);
+        updBadgeTv.setBackground(OsBoxModels.roundRect(this, badgeColor, 12, 0, 0));
+        updStatusTv.setText(verInfo + "\n" + snap.statusMessage);
+
+        if (updNotesTv != null) {
+            if (!TextUtils.isEmpty(snap.latestNotes)
+                    && (snap.state == GitHubAutoUpdater.State.UPDATE_AVAILABLE
+                    || snap.state == GitHubAutoUpdater.State.READY_TO_INSTALL
+                    || snap.state == GitHubAutoUpdater.State.NEEDS_PERMISSION)) {
+                updNotesTv.setText("Catatan " + snap.latestTag + ": " + snap.latestNotes);
+                updNotesTv.setVisibility(View.VISIBLE);
+            } else {
+                updNotesTv.setVisibility(View.GONE);
+            }
+        }
+
+        if (updProgressBar != null) {
+            updProgressBar.setVisibility(showProgress ? View.VISIBLE : View.GONE);
+            updProgressBar.setProgress(snap.progressPct);
+        }
+
+        boolean autoOn = GitHubAutoUpdater.isAutoUpdateEnabled(this);
+        if (updAutoToggleBtn != null) {
+            updAutoToggleBtn.setText(autoOn ? "Auto-Cek: ON" : "Auto-Cek: OFF");
+            updAutoToggleBtn.setBackground(OsBoxModels.roundRect(
+                    this, autoOn ? 0xFF1D4ED8 : 0xFF334155, 14, 0x26FFFFFF, 1));
+        }
+
+        boolean wifiOnly = GitHubAutoUpdater.isWifiOnly(this);
+        if (updWifiToggleBtn != null) {
+            updWifiToggleBtn.setText(wifiOnly ? "Wi-Fi Saja: ON" : "Semua Jaringan");
+            updWifiToggleBtn.setBackground(OsBoxModels.roundRect(
+                    this, wifiOnly ? 0xFF0F766E : 0xFF475569, 14, 0x26FFFFFF, 1));
+        }
+
+        if (updPrimaryBtn != null) {
+            updPrimaryBtn.setText(primaryText);
+            updPrimaryBtn.setBackground(OsBoxModels.roundRect(
+                    this, primaryColor, 14, 0x26FFFFFF, 1));
+        }
     }
 
     @Override
@@ -563,15 +674,26 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
     }
 
     @Override
+    public void onUpdateStateChanged(GitHubAutoUpdater.Snapshot snapshot) {
+        if (isFinishing() || isDestroyed()) return;
+        refreshUpdateUi(snapshot);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        GitHubAutoUpdater.setHubInForeground(true);
         FakeGpsManager.addListener(this);
+        GitHubAutoUpdater.addListener(this);
         refreshStatus();
+        GitHubAutoUpdater.checkAutomaticallyIfDue(this);
     }
 
     @Override
     protected void onPause() {
+        GitHubAutoUpdater.setHubInForeground(false);
         super.onPause();
         FakeGpsManager.removeListener(this);
+        GitHubAutoUpdater.removeListener(this);
     }
 }

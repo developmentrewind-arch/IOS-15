@@ -61,17 +61,19 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private TextView volPctBadge;
     private LinearLayout pipBtnContainer;
     private TextView pipBtnLabel;
+    private TextView pipSubLabel;
     private View pipIndicatorDot;
+    private LinearLayout gpsBtnContainer;
     private TextView gpsToggleBtn;
+    private TextView gpsSubLabel;
     private View gpsIndicatorDot;
     private LinearLayout netBtnContainer;
+    private TextView netSubLabel;
     private View netIndicatorDot;
     private boolean menuExpanded = false;
     private volatile String foregroundPackage = "";
     private FloatingPipOverlay floatingPipOverlay;
     private FloatingOsBoxOverlay floatingOsBoxOverlay;
-    private SilentScreenshotHelper silentScreenshotHelper;
-    private boolean bubbleHiddenForCapture = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final Typeface fontMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -107,15 +109,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (svc != null && svc.floatingOsBoxOverlay != null) {
             svc.collapseMenu();
             return svc.floatingOsBoxOverlay.showApp(appId);
-        }
-        return false;
-    }
-
-    public static boolean triggerSilentScreenshotIfRunning(SilentScreenshotHelper.CaptureListener listener) {
-        QuickAssistAccessibilityService svc = instanceRef.get();
-        if (svc != null && svc.silentScreenshotHelper != null) {
-            svc.triggerSilentScreenshot(listener);
-            return true;
         }
         return false;
     }
@@ -214,26 +207,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 p.setStrokeWidth(Math.max(2f, r * 0.18f));
                 rect.set(cx + g, cy + g, cx + b + g, cy + b + g);
                 canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, p);
-            } else if ("screenshot".equals(kind)) {
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(Math.max(2f, r * 0.20f));
-                float arm = r * 0.42f;
-                float left = cx - r * 0.82f;
-                float right = cx + r * 0.82f;
-                float top = cy - r * 0.62f;
-                float bottom = cy + r * 0.62f;
-                // Four viewfinder corner brackets
-                canvas.drawLine(left, top + arm, left, top, p);
-                canvas.drawLine(left, top, left + arm, top, p);
-                canvas.drawLine(right - arm, top, right, top, p);
-                canvas.drawLine(right, top, right, top + arm, p);
-                canvas.drawLine(left, bottom - arm, left, bottom, p);
-                canvas.drawLine(left, bottom, left + arm, bottom, p);
-                canvas.drawLine(right - arm, bottom, right, bottom, p);
-                canvas.drawLine(right, bottom, right, bottom - arm, p);
-                // Center dot
-                p.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(cx, cy, Math.max(2f, r * 0.22f), p);
             }
         }
     }
@@ -283,16 +256,32 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         } catch (Exception ignored) {
             floatingOsBoxOverlay = null;
         }
-        try {
-            silentScreenshotHelper = new SilentScreenshotHelper(this);
-        } catch (Exception ignored) {
-            silentScreenshotHelper = null;
-        }
-        // Safety: always ensure Touch Exploration / global gesture hijack flags stay OFF
-        SilentScreenshotHelper.clearLegacyTouchExplorationPref(this);
-        clearTouchExplorationFlags();
+        // Safety: clear any legacy Touch Exploration / global gesture flags & preference
+        clearLegacySafetyState();
         FakeGpsManager.addListener(this);
         try { refreshMenuState(); } catch (Exception ignored) {}
+    }
+
+    private void clearLegacySafetyState() {
+        try {
+            if (prefs != null && prefs.contains("ss_gesture_3f_global")) {
+                prefs.edit().remove("ss_gesture_3f_global").apply();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info == null) return;
+            int mask = AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                mask |= AccessibilityServiceInfo.FLAG_REQUEST_MULTI_FINGER_GESTURES;
+            }
+            if ((info.flags & mask) != 0) {
+                info.flags &= ~mask;
+                setServiceInfo(info);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private int overlayType() {
@@ -354,7 +343,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         dotLp.setMargins(0, dp(6), dp(6), 0);
         bubbleContainer.addView(bubbleGpsDot, dotLp);
 
-        bubbleContainer.setContentDescription("Pintasan Aksesibilitas Volume, PiP, Screenshot Senyap, dan Fake GPS. Tekan lama untuk Screenshot Senyap.");
+        bubbleContainer.setContentDescription("Pintasan Aksesibilitas Volume, PiP, dan Fake GPS");
         setupBubbleTouch(touchSize);
 
         try {
@@ -368,16 +357,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             private int startX, startY;
             private float touchX, touchY;
             private boolean dragged;
-            private boolean longPressed;
-            private final Runnable longPressRunnable = new Runnable() {
-                @Override
-                public void run() {
-                    if (!dragged) {
-                        longPressed = true;
-                        triggerSilentScreenshot(null);
-                    }
-                }
-            };
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -389,16 +368,12 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                         touchX = event.getRawX();
                         touchY = event.getRawY();
                         dragged = false;
-                        longPressed = false;
-                        mainHandler.removeCallbacks(longPressRunnable);
-                        mainHandler.postDelayed(longPressRunnable, 550L);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         int dx = Math.round(event.getRawX() - touchX);
                         int dy = Math.round(event.getRawY() - touchY);
                         if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) {
                             dragged = true;
-                            mainHandler.removeCallbacks(longPressRunnable);
                         }
                         if (dragged) {
                             bubbleParams.x = clamp(startX + dx, 0, dm.widthPixels - bubbleSize);
@@ -412,10 +387,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                         return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        mainHandler.removeCallbacks(longPressRunnable);
-                        if (longPressed) {
-                            return true;
-                        }
                         if (!dragged) {
                             toggleMenu();
                         } else {
@@ -443,7 +414,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (windowManager == null || menuPanel != null) return;
 
         menuParams = new WindowManager.LayoutParams(
-                dp(92),
+                dp(224),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -453,90 +424,111 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
         menuPanel = new LinearLayout(this);
         menuPanel.setOrientation(LinearLayout.VERTICAL);
-        menuPanel.setGravity(Gravity.CENTER_HORIZONTAL);
-        menuPanel.setPadding(dp(8), dp(8), dp(8), dp(8));
+        menuPanel.setPadding(dp(12), dp(12), dp(12), dp(12));
         GradientDrawable panelBg = new GradientDrawable();
-        panelBg.setColor(0xE8111318);
-        panelBg.setCornerRadius(dp(22));
-        panelBg.setStroke(dp(1), 0x2FFFFFFF);
+        panelBg.setColor(0xEE0D121F);
+        panelBg.setCornerRadius(dp(26));
+        panelBg.setStroke(dp(1), 0x36FFFFFF);
         menuPanel.setBackground(panelBg);
-        menuPanel.setElevation(dp(8));
+        menuPanel.setElevation(dp(14));
 
-        // --- SECTION 1: VOLUME CONTROL (matches user's original screenshot) ---
-        volPctBadge = new TextView(this);
-        volPctBadge.setTypeface(fontMedium);
-        volPctBadge.setTextColor(0x99FFFFFF);
-        volPctBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        volPctBadge.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
+        // --- HEADER: Title + Live Volume Badge + Close ---
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vpLp.bottomMargin = dp(4);
-        menuPanel.addView(volPctBadge, vpLp);
+        hdrLp.bottomMargin = dp(8);
 
-        menuPanel.addView(makePillButton("+", 0xCC272A30, 18, new View.OnClickListener() {
+        AssistGlyphView hdrIcon = new AssistGlyphView(this, "speaker", 0xCC38BDF8);
+        LinearLayout.LayoutParams hiLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        hiLp.rightMargin = dp(6);
+        header.addView(hdrIcon, hiLp);
+
+        TextView hdrTitle = new TextView(this);
+        hdrTitle.setTypeface(fontBold);
+        hdrTitle.setText("Kontrol Cepat");
+        hdrTitle.setTextColor(Color.WHITE);
+        hdrTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        header.addView(hdrTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        volPctBadge = new TextView(this);
+        volPctBadge.setTypeface(fontBold);
+        volPctBadge.setTextColor(0xE6FFFFFF);
+        volPctBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        volPctBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        GradientDrawable vbBg = new GradientDrawable();
+        vbBg.setColor(0x28FFFFFF);
+        vbBg.setCornerRadius(dp(10));
+        volPctBadge.setBackground(vbBg);
+        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vpLp.rightMargin = dp(6);
+        header.addView(volPctBadge, vpLp);
+
+        TextView closeBtn = new TextView(this);
+        closeBtn.setTypeface(fontBold);
+        closeBtn.setText("×");
+        closeBtn.setTextColor(0xCCFFFFFF);
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setContentDescription("Tutup panel Kontrol Cepat");
+        GradientDrawable cbBg = new GradientDrawable();
+        cbBg.setShape(GradientDrawable.OVAL);
+        cbBg.setColor(0x28FFFFFF);
+        closeBtn.setBackground(cbBg);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                adjustVolume(AudioManager.ADJUST_RAISE);
+                collapseMenu();
             }
-        }), makeBtnLp(5));
+        });
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        menuPanel.addView(header, hdrLp);
 
-        menuPanel.addView(makePillButton("-", 0xCC272A30, 18, new View.OnClickListener() {
+        // --- ROW 1: Compact iOS Volume Strip ---
+        LinearLayout volRow = new LinearLayout(this);
+        volRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vrLp.bottomMargin = dp(8);
+
+        volRow.addView(makePillButton("−", 0xCC1E2636, 18, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 adjustVolume(AudioManager.ADJUST_LOWER);
             }
-        }), makeBtnLp(5));
+        }), makeVolStripLp(0, 3));
 
-        muteBtn = makePillButton("Senyap", 0xCC272A30, 11, new View.OnClickListener() {
+        muteBtn = makePillButton("Senyap", 0xCC1E2636, 11, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleMute();
             }
         });
-        menuPanel.addView(muteBtn, makeBtnLp(6));
+        volRow.addView(muteBtn, makeVolStripLp(3, 3));
 
-        // Subtle divider
-        View div1 = new View(this);
-        div1.setBackgroundColor(0x28FFFFFF);
-        LinearLayout.LayoutParams dLp1 = new LinearLayout.LayoutParams(dp(56), dp(1));
-        dLp1.bottomMargin = dp(6);
-        menuPanel.addView(div1, dLp1);
+        volRow.addView(makePillButton("+", 0xCC1E2636, 18, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                adjustVolume(AudioManager.ADJUST_RAISE);
+            }
+        }), makeVolStripLp(3, 0));
+        menuPanel.addView(volRow, vrLp);
 
-        // --- SECTION 2: MINI VIDEO PLAYER (AUTO-DETECT PiP) ---
-        pipBtnContainer = new LinearLayout(this);
-        pipBtnContainer.setOrientation(LinearLayout.VERTICAL);
-        pipBtnContainer.setGravity(Gravity.CENTER);
-        pipBtnContainer.setMinimumHeight(dp(48));
-        pipBtnContainer.setPadding(dp(4), dp(6), dp(4), dp(6));
-        GradientDrawable pipBg = new GradientDrawable();
-        pipBg.setColor(0xCC1E3A8A);
-        pipBg.setCornerRadius(dp(14));
-        pipBtnContainer.setBackground(pipBg);
+        // --- ROW 2: Control Center 2x2 Grid (Mini PiP | Wi-Fi & MiFi) ---
+        LinearLayout gridRow1 = new LinearLayout(this);
+        gridRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams g1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g1Lp.bottomMargin = dp(8);
 
-        LinearLayout pipTop = new LinearLayout(this);
-        pipTop.setOrientation(LinearLayout.HORIZONTAL);
-        pipTop.setGravity(Gravity.CENTER);
-        AssistGlyphView pipIcon = new AssistGlyphView(this, "pip", Color.WHITE);
-        LinearLayout.LayoutParams pipIconLp = new LinearLayout.LayoutParams(dp(18), dp(18));
-        pipIconLp.rightMargin = dp(4);
-        pipTop.addView(pipIcon, pipIconLp);
-
-        pipIndicatorDot = new View(this);
-        GradientDrawable pdBg = new GradientDrawable();
-        pdBg.setShape(GradientDrawable.OVAL);
-        pdBg.setColor(0xFF64748B);
-        pipIndicatorDot.setBackground(pdBg);
-        pipTop.addView(pipIndicatorDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        pipBtnContainer.addView(pipTop);
-
-        pipBtnLabel = new TextView(this);
-        pipBtnLabel.setTypeface(fontBold);
-        pipBtnLabel.setText("Mini PiP");
-        pipBtnLabel.setTextColor(Color.WHITE);
-        pipBtnLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        pipBtnLabel.setGravity(Gravity.CENTER);
-        pipBtnContainer.addView(pipBtnLabel);
-
+        // Tile 1: Mini PiP
+        pipIndicatorDot = makeDotView();
+        pipBtnLabel = makeTileTitle("Mini PiP");
+        pipSubLabel = makeTileSubtitle("Video");
+        pipBtnContainer = makeGridTile("pip", pipIndicatorDot, pipBtnLabel, pipSubLabel, 0xCC1E2636);
+        pipBtnContainer.setContentDescription("Toggle Mini PiP Video. Tekan lama untuk status Auto-PiP.");
         pipBtnContainer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -550,158 +542,160 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 return true;
             }
         });
-        menuPanel.addView(pipBtnContainer, makeBtnLp(5));
+        gridRow1.addView(pipBtnContainer, makeGridTileLp(true));
 
-        // --- SECTION 3: FAKE GPS ON/OFF ---
-        LinearLayout gpsRow = new LinearLayout(this);
-        gpsRow.setOrientation(LinearLayout.VERTICAL);
-        gpsRow.setGravity(Gravity.CENTER);
-        gpsRow.setMinimumHeight(dp(48));
-        gpsRow.setPadding(dp(6), dp(6), dp(6), dp(6));
-        GradientDrawable gpsBg = new GradientDrawable();
-        gpsBg.setColor(0xCC272A30);
-        gpsBg.setCornerRadius(dp(14));
-        gpsRow.setBackground(gpsBg);
-
-        LinearLayout gpsTop = new LinearLayout(this);
-        gpsTop.setOrientation(LinearLayout.HORIZONTAL);
-        gpsTop.setGravity(Gravity.CENTER);
-        AssistGlyphView pinIcon = new AssistGlyphView(this, "pin", Color.WHITE);
-        LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(dp(16), dp(16));
-        piLp.rightMargin = dp(4);
-        gpsTop.addView(pinIcon, piLp);
-
-        gpsIndicatorDot = new View(this);
-        GradientDrawable idBg = new GradientDrawable();
-        idBg.setShape(GradientDrawable.OVAL);
-        idBg.setColor(0xFF64748B);
-        gpsIndicatorDot.setBackground(idBg);
-        gpsTop.addView(gpsIndicatorDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        gpsRow.addView(gpsTop);
-
-        gpsToggleBtn = new TextView(this);
-        gpsToggleBtn.setTypeface(fontBold);
-        gpsToggleBtn.setTextColor(Color.WHITE);
-        gpsToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        gpsToggleBtn.setGravity(Gravity.CENTER);
-        gpsToggleBtn.setText("GPS OFF");
-        gpsRow.addView(gpsToggleBtn);
-
-        gpsRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                handleFakeGpsToggle();
-            }
-        });
-        gpsRow.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                openFakeGpsConfig(false);
-                return true;
-            }
-        });
-        menuPanel.addView(gpsRow, makeBtnLp(4));
-
-        TextView gpsCfgBtn = new TextView(this);
-        gpsCfgBtn.setTypeface(fontMedium);
-        gpsCfgBtn.setText("Atur GPS");
-        gpsCfgBtn.setTextColor(0xBBFFFFFF);
-        gpsCfgBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        gpsCfgBtn.setGravity(Gravity.CENTER);
-        gpsCfgBtn.setMinimumHeight(dp(34));
-        gpsCfgBtn.setPadding(dp(4), dp(4), dp(4), dp(4));
-        gpsCfgBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openFakeGpsConfig(false);
-            }
-        });
-        menuPanel.addView(gpsCfgBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // --- SECTION 4: MIFI & DEFENSIVE WI-FI DIAGNOSTICS ---
-        View div2 = new View(this);
-        div2.setBackgroundColor(0x28FFFFFF);
-        LinearLayout.LayoutParams dLp2 = new LinearLayout.LayoutParams(dp(56), dp(1));
-        dLp2.topMargin = dp(2);
-        dLp2.bottomMargin = dp(6);
-        menuPanel.addView(div2, dLp2);
-
-        netBtnContainer = new LinearLayout(this);
-        netBtnContainer.setOrientation(LinearLayout.VERTICAL);
-        netBtnContainer.setGravity(Gravity.CENTER);
-        netBtnContainer.setMinimumHeight(dp(48));
-        netBtnContainer.setPadding(dp(4), dp(6), dp(4), dp(6));
-        GradientDrawable netBg = new GradientDrawable();
-        netBg.setColor(0xCC272A30);
-        netBg.setCornerRadius(dp(14));
-        netBtnContainer.setBackground(netBg);
-
-        LinearLayout netTop = new LinearLayout(this);
-        netTop.setOrientation(LinearLayout.HORIZONTAL);
-        netTop.setGravity(Gravity.CENTER);
-        AssistGlyphView wifiIcon = new AssistGlyphView(this, "wifi", Color.WHITE);
-        LinearLayout.LayoutParams wiLp = new LinearLayout.LayoutParams(dp(17), dp(17));
-        wiLp.rightMargin = dp(4);
-        netTop.addView(wifiIcon, wiLp);
-
-        netIndicatorDot = new View(this);
-        GradientDrawable ndBg = new GradientDrawable();
-        ndBg.setShape(GradientDrawable.OVAL);
-        ndBg.setColor(0xFF64748B);
-        netIndicatorDot.setBackground(ndBg);
-        netTop.addView(netIndicatorDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        netBtnContainer.addView(netTop);
-
-        TextView netLabel = new TextView(this);
-        netLabel.setTypeface(fontBold);
-        netLabel.setText("Net/MiFi");
-        netLabel.setTextColor(Color.WHITE);
-        netLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        netLabel.setGravity(Gravity.CENTER);
-        netBtnContainer.addView(netLabel);
-
+        // Tile 2: Net / MiFi
+        netIndicatorDot = makeDotView();
+        TextView netTitle = makeTileTitle("Wi-Fi / MiFi");
+        netSubLabel = makeTileSubtitle("Diagnostik");
+        netBtnContainer = makeGridTile("wifi", netIndicatorDot, netTitle, netSubLabel, 0xCC1E2636);
+        netBtnContainer.setContentDescription("Buka kontrol Wi-Fi dan MiFi di jendela OS Box.");
         netBtnContainer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openNetworkMifiPanel();
             }
         });
-        menuPanel.addView(netBtnContainer, makeBtnLp(4));
+        gridRow1.addView(netBtnContainer, makeGridTileLp(false));
+        menuPanel.addView(gridRow1, g1Lp);
 
-        // --- SECTION 5: SILENT SCREENSHOT ---
-        LinearLayout ssBtn = makeIconPillButton("screenshot", "SS Senyap", 0xCC334155,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        triggerSilentScreenshot(null);
-                    }
-                });
-        ssBtn.setContentDescription("Ambil screenshot senyap tanpa bunyi dan notifikasi. Tekan lama untuk membuka pengaturan.");
-        ssBtn.setOnLongClickListener(new View.OnLongClickListener() {
+        // --- ROW 3: Control Center 2x2 Grid (Fake GPS | OS Box) ---
+        LinearLayout gridRow2 = new LinearLayout(this);
+        gridRow2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        g2Lp.bottomMargin = dp(8);
+
+        // Tile 3: Fake GPS
+        gpsIndicatorDot = makeDotView();
+        gpsToggleBtn = makeTileTitle("GPS OFF");
+        gpsSubLabel = makeTileSubtitle(FakeGpsManager.getSavedLabel(this));
+        gpsBtnContainer = makeGridTile("pin", gpsIndicatorDot, gpsToggleBtn, gpsSubLabel, 0xCC1E2636);
+        gpsBtnContainer.setContentDescription("Toggle Fake GPS. Tekan lama untuk cari lokasi.");
+        gpsBtnContainer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                handleFakeGpsToggle();
+            }
+        });
+        gpsBtnContainer.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
-                openHubSettings();
+                openFakeGpsConfig(false);
                 return true;
             }
         });
-        menuPanel.addView(ssBtn, makeBtnLp(4));
+        gridRow2.addView(gpsBtnContainer, makeGridTileLp(true));
 
-        // --- SECTION 6: OS BOX MINI DESKTOP ---
-        LinearLayout osBoxBtn = makeIconPillButton("osbox", "OS Box", 0xCC1D4ED8,
+        // Tile 4: OS Box
+        View osDot = makeDotView();
+        GradientDrawable odBg = new GradientDrawable();
+        odBg.setShape(GradientDrawable.OVAL);
+        odBg.setColor(0xFF38BDF8);
+        osDot.setBackground(odBg);
+        LinearLayout osBoxBtn = makeGridTile(
+                "osbox", osDot, makeTileTitle("OS Box"), makeTileSubtitle("Jendela Mini"), 0xDD1D4ED8);
+        osBoxBtn.setContentDescription("Buka jendela melayang OS Box Mini Desktop.");
+        osBoxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOsBoxDesktop();
+            }
+        });
+        gridRow2.addView(osBoxBtn, makeGridTileLp(false));
+        menuPanel.addView(gridRow2, g2Lp);
+
+        // --- FOOTER: Quick Search Location Pill ---
+        TextView gpsCfgBtn = makePillButton("Cari & Atur Lokasi GPS", 0x26FFFFFF, 11,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        openOsBoxDesktop();
+                        openFakeGpsConfig(false);
                     }
                 });
-        menuPanel.addView(osBoxBtn, makeBtnLp(2));
+        gpsCfgBtn.setContentDescription("Cari lokasi Fake GPS berdasarkan nama tempat, alamat, atau kode pos.");
+        menuPanel.addView(gpsCfgBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
     }
 
-    private LinearLayout.LayoutParams makeBtnLp(int bottomMarginDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        lp.bottomMargin = dp(bottomMarginDp);
+    private View makeDotView() {
+        View dot = new View(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xFF64748B);
+        dot.setBackground(bg);
+        return dot;
+    }
+
+    private TextView makeTileTitle(String text) {
+        TextView tv = new TextView(this);
+        tv.setTypeface(fontBold);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        return tv;
+    }
+
+    private TextView makeTileSubtitle(String text) {
+        TextView tv = new TextView(this);
+        tv.setTypeface(fontMedium);
+        tv.setText(text);
+        tv.setTextColor(0xB3FFFFFF);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        return tv;
+    }
+
+    private LinearLayout makeGridTile(
+            String glyphKind, View indicatorDot, TextView titleTv, TextView subTv, int bgColor) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setMinimumHeight(dp(64));
+        tile.setPadding(dp(10), dp(9), dp(10), dp(9));
+        tile.setBackground(makeTileDrawable(bgColor));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        AssistGlyphView icon = new AssistGlyphView(this, glyphKind, Color.WHITE);
+        top.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        top.addView(indicatorDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topLp.bottomMargin = dp(7);
+        tile.addView(top, topLp);
+
+        tile.addView(titleTv);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(1);
+        tile.addView(subTv, subLp);
+        return tile;
+    }
+
+    private GradientDrawable makeTileDrawable(int fillColor) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(18));
+        gd.setStroke(dp(1), 0x22FFFFFF);
+        return gd;
+    }
+
+    private LinearLayout.LayoutParams makeGridTileLp(boolean left) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (left) lp.rightMargin = dp(4);
+        else lp.leftMargin = dp(4);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams makeVolStripLp(int leftDp, int rightDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        lp.leftMargin = dp(leftDp);
+        lp.rightMargin = dp(rightDp);
         return lp;
     }
 
@@ -709,40 +703,15 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         TextView btn = new TextView(this);
         btn.setTypeface(fontBold);
         btn.setText(text);
-        btn.setTextColor(0xEEFFFFFF);
+        btn.setTextColor(0xF2FFFFFF);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
         btn.setGravity(Gravity.CENTER);
-        btn.setMinimumHeight(dp(48));
+        btn.setMinimumHeight(dp(42));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgColor);
-        gd.setCornerRadius(dp(14));
+        gd.setCornerRadius(dp(15));
+        gd.setStroke(dp(1), 0x1EFFFFFF);
         btn.setBackground(gd);
-        btn.setOnClickListener(click);
-        return btn;
-    }
-
-    private LinearLayout makeIconPillButton(String glyphKind, String label, int bgColor, View.OnClickListener click) {
-        LinearLayout btn = new LinearLayout(this);
-        btn.setOrientation(LinearLayout.VERTICAL);
-        btn.setGravity(Gravity.CENTER);
-        btn.setMinimumHeight(dp(48));
-        btn.setPadding(dp(4), dp(6), dp(4), dp(6));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(bgColor);
-        gd.setCornerRadius(dp(14));
-        btn.setBackground(gd);
-
-        AssistGlyphView icon = new AssistGlyphView(this, glyphKind, Color.WHITE);
-        btn.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-
-        TextView tv = new TextView(this);
-        tv.setTypeface(fontBold);
-        tv.setText(label);
-        tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        tv.setGravity(Gravity.CENTER);
-        btn.addView(tv);
-
         btn.setOnClickListener(click);
         return btn;
     }
@@ -779,9 +748,9 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (bubbleParams == null || menuParams == null) return;
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int bubbleSize = dp(48);
-        int panelW = dp(92);
-        int gap = dp(6);
-        int estPanelH = dp(502);
+        int panelW = dp(224);
+        int gap = dp(8);
+        int estPanelH = dp(318);
 
         boolean bubbleOnRight = (bubbleParams.x + bubbleSize / 2) >= (dm.widthPixels / 2);
         menuParams.x = bubbleOnRight
@@ -878,62 +847,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         }
     }
 
-    private void openHubSettings() {
-        collapseMenu();
-        try {
-            Intent i = new Intent(this, AccessibilityHubActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(i);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void triggerSilentScreenshot(final SilentScreenshotHelper.CaptureListener listener) {
-        collapseMenu();
-        if (silentScreenshotHelper == null) {
-            if (listener != null) {
-                listener.onCaptureFinished(false, "Modul screenshot senyap belum siap.");
-            }
-            return;
-        }
-        silentScreenshotHelper.captureSilently(
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        if (bubbleContainer != null && bubbleContainer.getVisibility() == View.VISIBLE) {
-                            bubbleHiddenForCapture = true;
-                            bubbleContainer.setVisibility(View.INVISIBLE);
-                        }
-                    }
-                },
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        if (bubbleHiddenForCapture && bubbleContainer != null) {
-                            bubbleContainer.setVisibility(View.VISIBLE);
-                        }
-                        bubbleHiddenForCapture = false;
-                    }
-                },
-                listener);
-    }
-
-    private void clearTouchExplorationFlags() {
-        try {
-            AccessibilityServiceInfo info = getServiceInfo();
-            if (info == null) return;
-            int mask = AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                mask |= AccessibilityServiceInfo.FLAG_REQUEST_MULTI_FINGER_GESTURES;
-            }
-            if ((info.flags & mask) != 0) {
-                info.flags &= ~mask;
-                setServiceInfo(info);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     private void openFakeGpsConfig(boolean showHint) {
         collapseMenu();
         try {
@@ -952,12 +865,13 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
                 int pct = Math.round((cur * 100f) / max);
-                volPctBadge.setText("Vol " + pct + "%");
+                volPctBadge.setText(pct + "%");
                 boolean muted = cur == 0;
                 muteBtn.setText(muted ? "Suara" : "Senyap");
                 GradientDrawable mb = new GradientDrawable();
-                mb.setColor(muted ? 0xCCDC2626 : 0xCC272A30);
-                mb.setCornerRadius(dp(14));
+                mb.setColor(muted ? 0xCCDC2626 : 0xCC1E2636);
+                mb.setCornerRadius(dp(15));
+                mb.setStroke(dp(1), 0x1EFFFFFF);
                 muteBtn.setBackground(mb);
             } catch (Exception ignored) {
             }
@@ -969,28 +883,30 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             int dotColor;
             int bgColor;
             String label;
+            String sub;
             if (detected != null && detected.isPlaying) {
-                dotColor = 0xFF22C55E; // Active video playing now
+                dotColor = 0xFF22C55E;
                 bgColor = 0xCC1D4ED8;
                 label = "PiP ON";
+                sub = "Sedang putar";
             } else if (detected != null) {
-                dotColor = 0xFFF59E0B; // Compatible video app detected (paused/foreground)
+                dotColor = 0xFFF59E0B;
                 bgColor = 0xCC1E3A8A;
                 label = "Mini PiP";
+                sub = "Siap putar";
             } else {
-                dotColor = 0xFF64748B; // Idle
-                bgColor = 0xCC272A30;
+                dotColor = 0xFF64748B;
+                bgColor = 0xCC1E2636;
                 label = "Mini PiP";
+                sub = "Video";
             }
             GradientDrawable pd = new GradientDrawable();
             pd.setShape(GradientDrawable.OVAL);
             pd.setColor(dotColor);
             pipIndicatorDot.setBackground(pd);
-            GradientDrawable pb = new GradientDrawable();
-            pb.setColor(bgColor);
-            pb.setCornerRadius(dp(14));
-            pipBtnContainer.setBackground(pb);
+            pipBtnContainer.setBackground(makeTileDrawable(bgColor));
             pipBtnLabel.setText(label);
+            if (pipSubLabel != null) pipSubLabel.setText(sub);
         }
 
         boolean gpsOn = FakeGpsManager.isEnabled(this);
@@ -999,16 +915,15 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         }
         if (gpsToggleBtn != null && gpsIndicatorDot != null) {
             gpsToggleBtn.setText(gpsOn ? "GPS ON" : "GPS OFF");
+            if (gpsSubLabel != null) {
+                gpsSubLabel.setText(FakeGpsManager.getSavedLabel(this));
+            }
             GradientDrawable d = new GradientDrawable();
             d.setShape(GradientDrawable.OVAL);
             d.setColor(gpsOn ? 0xFF22C55E : 0xFF64748B);
             gpsIndicatorDot.setBackground(d);
-            View parentRow = (View) gpsToggleBtn.getParent();
-            if (parentRow != null) {
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(gpsOn ? 0xCC15803D : 0xCC272A30);
-                bg.setCornerRadius(dp(14));
-                parentRow.setBackground(bg);
+            if (gpsBtnContainer != null) {
+                gpsBtnContainer.setBackground(makeTileDrawable(gpsOn ? 0xCC15803D : 0xCC1E2636));
             }
         }
 
@@ -1018,10 +933,10 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             nd.setShape(GradientDrawable.OVAL);
             nd.setColor(wifiActive ? 0xFF22C55E : 0xFF64748B);
             netIndicatorDot.setBackground(nd);
-            GradientDrawable nb = new GradientDrawable();
-            nb.setColor(wifiActive ? 0xCC0F766E : 0xCC272A30);
-            nb.setCornerRadius(dp(14));
-            netBtnContainer.setBackground(nb);
+            netBtnContainer.setBackground(makeTileDrawable(wifiActive ? 0xCC0F766E : 0xCC1E2636));
+            if (netSubLabel != null) {
+                netSubLabel.setText(wifiActive ? "Wi-Fi ON" : "Diagnostik");
+            }
         }
     }
 
@@ -1072,6 +987,9 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             return;
         }
         foregroundPackage = pkg;
+        if (floatingOsBoxOverlay != null) {
+            floatingOsBoxOverlay.releaseInputFocusIfNeeded();
+        }
         if (menuExpanded) {
             refreshMenuState();
         }
@@ -1110,10 +1028,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (floatingOsBoxOverlay != null) {
             floatingOsBoxOverlay.destroy();
             floatingOsBoxOverlay = null;
-        }
-        if (silentScreenshotHelper != null) {
-            silentScreenshotHelper.shutdown();
-            silentScreenshotHelper = null;
         }
         if (windowManager != null && bubbleContainer != null) {
             try {

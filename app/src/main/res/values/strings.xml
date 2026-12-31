@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">iPhone 15 Launcher Pribadi</string>
     <string name="accessibility_service_label">Pintasan Aksesibilitas iOS 15</string>
-    <string name="accessibility_service_description">Tombol melayang untuk Kontrol Volume, Auto-PiP Video, sakelar Fake GPS, Screenshot Senyap (tanpa ubah sentuhan layar), serta MiFi &amp; Diagnostik Keamanan Wi-Fi.</string>
+    <string name="accessibility_service_description">Tombol melayang untuk Kontrol Volume, Auto-PiP Video, sakelar Fake GPS, serta MiFi &amp; Diagnostik Keamanan Wi-Fi.</string>
     <string name="shortcut_title">Pintasan Cepat</string>
     <string name="vol_title">Volume</string>
     <string name="vol_mute">Senyap</string>

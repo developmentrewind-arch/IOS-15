@@ -1,6 +1,7 @@
 package id.pribadi.iphone15launcher;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -8,17 +9,22 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.List;
 import java.util.Locale;
 
 public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.StatusListener {
@@ -29,9 +35,14 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
     private TextView statusBadge;
     private TextView toggleButton;
     private TextView warningText;
+    private EditText searchInput;
+    private TextView searchBtn;
+    private TextView searchStatusText;
+    private LinearLayout searchResultsContainer;
     private EditText latInput;
     private EditText lngInput;
     private String selectedLabel;
+    private LocationSearchHelper searchHelper;
 
     private int dp(int val) {
         return Math.round(TypedValue.applyDimension(
@@ -42,6 +53,7 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        searchHelper = new LocationSearchHelper(this);
 
         selectedLabel = FakeGpsManager.getSavedLabel(this);
         double curLat = FakeGpsManager.getSavedLat(this);
@@ -147,6 +159,77 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         warnLp.bottomMargin = dp(12);
         card.addView(warningText, warnLp);
 
+        // Place / Address / Postal Code Search
+        TextView searchLabel = new TextView(this);
+        searchLabel.setTypeface(fontMedium);
+        searchLabel.setText("Cari Lokasi (Nama, Alamat, Kode Pos)");
+        searchLabel.setTextColor(0xDDFFFFFF);
+        searchLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slLp.bottomMargin = dp(6);
+        card.addView(searchLabel, slLp);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchInput = new EditText(this);
+        searchInput.setHint("Monas, Jl. Malioboro, 40115...");
+        searchInput.setHintTextColor(0x88FFFFFF);
+        searchInput.setTextColor(Color.WHITE);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        searchInput.setSingleLine(true);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        searchInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable siBg = new GradientDrawable();
+        siBg.setColor(0x26FFFFFF);
+        siBg.setCornerRadius(dp(14));
+        siBg.setStroke(dp(1), 0x4438BDF8);
+        searchInput.setBackground(siBg);
+        searchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                    performLocationSearch();
+                    return true;
+                }
+                return false;
+            }
+        });
+        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        siLp.rightMargin = dp(6);
+        searchRow.addView(searchInput, siLp);
+
+        searchBtn = makeActionChip("Cari", 0xFF2563EB, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                performLocationSearch();
+            }
+        });
+        searchRow.addView(searchBtn, new LinearLayout.LayoutParams(dp(72), dp(48)));
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.bottomMargin = dp(6);
+        card.addView(searchRow, srLp);
+
+        searchStatusText = new TextView(this);
+        searchStatusText.setText("Ketik nama tempat, alamat jalan, kota, atau kode pos lalu tekan Cari.");
+        searchStatusText.setTextColor(0x99FFFFFF);
+        searchStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ssLp.bottomMargin = dp(6);
+        card.addView(searchStatusText, ssLp);
+
+        searchResultsContainer = new LinearLayout(this);
+        searchResultsContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams resLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        resLp.bottomMargin = dp(10);
+        card.addView(searchResultsContainer, resLp);
+
         // Preset label
         TextView presetLabel = new TextView(this);
         presetLabel.setTypeface(fontMedium);
@@ -175,7 +258,7 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         // Custom coordinates
         TextView coordLabel = new TextView(this);
         coordLabel.setTypeface(fontMedium);
-        coordLabel.setText("Koordinat Kustom (Latitude / Longitude)");
+        coordLabel.setText("Koordinat Kustom (Opsional)");
         coordLabel.setTextColor(0xDDFFFFFF);
         coordLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
@@ -319,6 +402,127 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         }
     }
 
+    private void performLocationSearch() {
+        if (searchInput == null || searchHelper == null) return;
+        final String query = searchInput.getText().toString().trim();
+        hideKeyboard();
+        if (query.isEmpty()) {
+            if (searchStatusText != null) {
+                searchStatusText.setText("Masukkan nama tempat, alamat, kota, atau kode pos.");
+            }
+            return;
+        }
+        if (searchBtn != null) {
+            searchBtn.setEnabled(false);
+            searchBtn.setText("...");
+        }
+        if (searchStatusText != null) {
+            searchStatusText.setText("Mencari \"" + query + "\"...");
+        }
+        if (searchResultsContainer != null) {
+            searchResultsContainer.removeAllViews();
+        }
+        searchHelper.search(query, new LocationSearchHelper.Callback() {
+            @Override
+            public void onResults(List<LocationSearchHelper.SearchResult> results, String statusMessage) {
+                if (isFinishing() || isDestroyed()) return;
+                if (searchBtn != null) {
+                    searchBtn.setEnabled(true);
+                    searchBtn.setText("Cari");
+                }
+                if (searchStatusText != null) {
+                    searchStatusText.setText(statusMessage);
+                }
+                renderSearchResults(results);
+            }
+        });
+    }
+
+    private void renderSearchResults(List<LocationSearchHelper.SearchResult> results) {
+        if (searchResultsContainer == null) return;
+        searchResultsContainer.removeAllViews();
+        if (results == null || results.isEmpty()) return;
+
+        for (final LocationSearchHelper.SearchResult item : results) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setMinimumHeight(dp(48));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFF1E293B);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(1), 0x4438BDF8);
+            row.setBackground(bg);
+
+            TextView nameTv = new TextView(this);
+            nameTv.setTypeface(fontBold);
+            nameTv.setText(item.title);
+            nameTv.setTextColor(Color.WHITE);
+            nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            nameTv.setSingleLine(true);
+            nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(nameTv);
+
+            TextView addrTv = new TextView(this);
+            addrTv.setText(item.subtitle);
+            addrTv.setTextColor(0xB3FFFFFF);
+            addrTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            addrTv.setMaxLines(2);
+            addrTv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            aLp.topMargin = dp(2);
+            row.addView(addrTv, aLp);
+
+            TextView metaTv = new TextView(this);
+            metaTv.setTypeface(fontMedium);
+            metaTv.setText(String.format(Locale.US, "%.4f, %.4f · %s", item.lat, item.lng, item.source));
+            metaTv.setTextColor(0xFF7DD3FC);
+            metaTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mLp.topMargin = dp(3);
+            row.addView(metaTv, mLp);
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedLabel = item.title;
+                    if (latInput != null) {
+                        latInput.setText(String.format(Locale.US, "%.5f", item.lat));
+                    }
+                    if (lngInput != null) {
+                        lngInput.setText(String.format(Locale.US, "%.5f", item.lng));
+                    }
+                    FakeGpsManager.saveLocation(
+                            FakeGpsConfigActivity.this, item.title, item.lat, item.lng);
+                    if (searchStatusText != null) {
+                        searchStatusText.setText("Lokasi dipilih: " + item.title);
+                    }
+                    Toast.makeText(FakeGpsConfigActivity.this,
+                            "Lokasi diset ke " + item.title, Toast.LENGTH_SHORT).show();
+                    refreshStatusUi();
+                }
+            });
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(6);
+            searchResultsContainer.addView(row, rowLp);
+        }
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            View focus = getCurrentFocus();
+            if (imm != null && focus != null) {
+                imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void openDeveloperSettings() {
         try {
             startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
@@ -361,6 +565,15 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
     protected void onPause() {
         super.onPause();
         FakeGpsManager.removeListener(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (searchHelper != null) {
+            searchHelper.shutdown();
+            searchHelper = null;
+        }
+        super.onDestroy();
     }
 
     @Override

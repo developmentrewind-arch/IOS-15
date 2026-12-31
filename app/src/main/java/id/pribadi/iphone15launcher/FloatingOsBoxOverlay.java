@@ -80,7 +80,10 @@ final class FloatingOsBoxOverlay implements OsBoxAppFactory.OsBoxHost {
         public void run() {
             if (!showing) return;
             if (activeTickCallback != null) {
-                activeTickCallback.run();
+                try {
+                    activeTickCallback.run();
+                } catch (Exception ignored) {
+                }
             }
             handler.postDelayed(this, 1200L);
         }
@@ -433,6 +436,12 @@ final class FloatingOsBoxOverlay implements OsBoxAppFactory.OsBoxHost {
             kbdBtn.setBackground(OsBoxModels.roundRect(ctx, 0x33FFFFFF, 10, 0, 0));
         }
         safeUpdateLayout();
+    }
+
+    void releaseInputFocusIfNeeded() {
+        if (inputFocused) {
+            setInputFocusable(false);
+        }
     }
 
     private void safeUpdateLayout() {
