@@ -1,8 +1,6 @@
 package id.pribadi.iphone15launcher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
 import android.media.AudioManager;
@@ -43,11 +41,12 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
     private TextView wifiStatusTv;
     private TextView ssStatusBadge;
     private TextView ssInfoTv;
-    private TextView ssGestureBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Safety cleanup: remove legacy Touch Exploration opt-in preference
+        SilentScreenshotHelper.clearLegacyTouchExplorationPref(this);
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         configureEdgeToEdge();
         buildUi();
@@ -179,13 +178,13 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
         accCard.addView(accActionBtn);
         content.addView(accCard, cardLp());
 
-        // Card 1B: Silent 3-Finger Screenshot
+        // Card 1B: Safe Silent Screenshot (never alters normal touchscreen behavior)
         LinearLayout ssCard = makeCard(0xFF1A1936, 0x44818CF8);
         LinearLayout ssTop = new LinearLayout(this);
         ssTop.setGravity(Gravity.CENTER_VERTICAL);
         TextView ssTitle = new TextView(this);
         ssTitle.setTypeface(OsBoxModels.fontBold());
-        ssTitle.setText("Screenshot 3 Jari Senyap");
+        ssTitle.setText("Screenshot Senyap (Aman)");
         ssTitle.setTextColor(Color.WHITE);
         ssTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         ssTop.addView(ssTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -205,7 +204,7 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
         ssCard.addView(ssInfoTv, siLp);
 
         TextView ssHint = OsBoxAppFactory.makeMuted(this,
-                "Tanpa bunyi, tanpa notifikasi, tanpa toast. Mode aman (tanpa ubah sentuhan): tekan lama tombol melayang atau ketuk SS Senyap di menu melayang.");
+                "Mode Eksplorasi Sentuh & pengambilalihan gestur layar telah DINONAKTIFKAN permanen agar layar sentuh HP Anda selalu normal. Screenshot senyap (tanpa bunyi/notifikasi) dapat dipicu lewat tombol di bawah, tombol SS Senyap di menu melayang, atau tekan lama tombol melayang.");
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         shLp.bottomMargin = dp(12);
@@ -213,19 +212,19 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
 
         LinearLayout ssRow = new LinearLayout(this);
         ssRow.setOrientation(LinearLayout.HORIZONTAL);
-        ssRow.addView(makeButton("Tes SS Senyap", 0xFF4F46E5, new View.OnClickListener() {
+        ssRow.addView(makeButton("Ambil SS Senyap", 0xFF4F46E5, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 runSilentScreenshotTest();
             }
         }), halfLp(true));
-        ssGestureBtn = makeButton("Gestur 3 Jari: OFF", 0xFF334155, new View.OnClickListener() {
+        ssRow.addView(makeButton("Setelan Aksesibilitas", 0xFF334155, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                handleThreeFingerToggle();
+                OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
+                        new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             }
-        });
-        ssRow.addView(ssGestureBtn, halfLp(false));
+        }), halfLp(false));
         ssCard.addView(ssRow);
         content.addView(ssCard, cardLp());
 
@@ -458,43 +457,6 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
         }
     }
 
-    private void handleThreeFingerToggle() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            if (ssInfoTv != null) {
-                ssInfoTv.setText("Gestur 3 jari global membutuhkan Android 11 atau lebih baru.");
-            }
-            return;
-        }
-        boolean currentlyOn = SilentScreenshotHelper.isThreeFingerGlobalEnabled(this);
-        if (currentlyOn) {
-            SilentScreenshotHelper.setThreeFingerGlobalEnabled(this, false);
-            QuickAssistAccessibilityService.setThreeFingerGlobalEnabledIfRunning(false);
-            refreshStatus();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Aktifkan Gestur 3 Jari Global?")
-                .setMessage("Android 11/12+ mewajibkan mode Eksplorasi Sentuh agar geser 3 jari ke bawah dapat dideteksi di seluruh layar.\n\n"
-                        + "Saat aktif:\n"
-                        + "• Geser 3 jari ke bawah = Screenshot senyap (tanpa bunyi & notifikasi)\n"
-                        + "• Ketuk 1x memilih item, ketuk 2x untuk klik, geser 2 jari untuk scroll\n\n"
-                        + "Jika ingin sentuhan HP tetap normal, gunakan saja tekan lama tombol melayang atau tombol SS Senyap di menu.")
-                .setPositiveButton("Aktifkan", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        SilentScreenshotHelper.setThreeFingerGlobalEnabled(AccessibilityHubActivity.this, true);
-                        boolean applied = QuickAssistAccessibilityService.setThreeFingerGlobalEnabledIfRunning(true);
-                        refreshStatus();
-                        if (!applied && !QuickAssistAccessibilityService.isConnected()) {
-                            OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
-                                    new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                        }
-                    }
-                })
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
     private void adjustVol(int dir) {
         if (audioManager == null) return;
         audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
@@ -536,20 +498,16 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
                     this, accOn ? 0xFF16A34A : 0xFF2563EB, 14, 0x26FFFFFF, 1));
         }
 
-        if (ssStatusBadge != null && ssInfoTv != null && ssGestureBtn != null) {
-            boolean gesture3fOn = SilentScreenshotHelper.isThreeFingerGlobalEnabled(this);
+        if (ssStatusBadge != null && ssInfoTv != null) {
             boolean api30 = SilentScreenshotHelper.isSilentApiSupported();
             String badgeText;
             int badgeColor;
             if (!accOn) {
                 badgeText = "NONAKTIF";
                 badgeColor = 0xFFD97706;
-            } else if (gesture3fOn && api30) {
-                badgeText = "3-JARI ON";
-                badgeColor = 0xFF16A34A;
             } else if (api30) {
                 badgeText = "SIAP";
-                badgeColor = 0xFF4F46E5;
+                badgeColor = 0xFF16A34A;
             } else {
                 badgeText = "FALLBACK";
                 badgeColor = 0xFFD97706;
@@ -567,10 +525,6 @@ public class AccessibilityHubActivity extends Activity implements FakeGpsManager
                 timePart = " · Terakhir " + hhmm;
             }
             ssInfoTv.setText("Tersimpan: " + count + " foto" + timePart + "\n" + lastStatus);
-
-            ssGestureBtn.setText(gesture3fOn ? "Gestur 3 Jari: ON" : "Gestur 3 Jari: OFF");
-            ssGestureBtn.setBackground(OsBoxModels.roundRect(
-                    this, gesture3fOn ? 0xFF16A34A : 0xFF334155, 14, 0x26FFFFFF, 1));
         }
 
         if (wifiStatusTv != null) {

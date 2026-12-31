@@ -62,17 +62,11 @@ public final class SilentScreenshotHelper {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
     }
 
-    public static boolean isThreeFingerGlobalEnabled(Context context) {
-        if (context == null) return false;
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_GESTURE_3F_GLOBAL, false);
-    }
-
-    public static void setThreeFingerGlobalEnabled(Context context, boolean enabled) {
+    public static void clearLegacyTouchExplorationPref(Context context) {
         if (context == null) return;
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putBoolean(KEY_GESTURE_3F_GLOBAL, enabled)
+                .remove(KEY_GESTURE_3F_GLOBAL)
                 .apply();
     }
 
@@ -229,7 +223,7 @@ public final class SilentScreenshotHelper {
                                     } finally {
                                         wrapped.recycle();
                                     }
-                                } catch (Exception e) {
+                                } catch (Throwable e) {
                                     String msg = "Gagal mengonversi tangkapan layar.";
                                     helper.recordStatus(false, "", msg);
                                     helper.finishCapture(false, msg, null, listener);

@@ -120,14 +120,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         return false;
     }
 
-    public static boolean setThreeFingerGlobalEnabledIfRunning(boolean enabled) {
-        QuickAssistAccessibilityService svc = instanceRef.get();
-        if (svc != null) {
-            return svc.applyThreeFingerGestureFlag(enabled);
-        }
-        return false;
-    }
-
     // Crisp vector icon for the floating bubble & panel buttons
     private static class AssistGlyphView extends View {
         private final String kind;
@@ -296,8 +288,9 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         } catch (Exception ignored) {
             silentScreenshotHelper = null;
         }
-        // Only enable global 3-finger touch exploration if user explicitly opted in
-        applyThreeFingerGestureFlag(SilentScreenshotHelper.isThreeFingerGlobalEnabled(this));
+        // Safety: always ensure Touch Exploration / global gesture hijack flags stay OFF
+        SilentScreenshotHelper.clearLegacyTouchExplorationPref(this);
+        clearTouchExplorationFlags();
         FakeGpsManager.addListener(this);
         try { refreshMenuState(); } catch (Exception ignored) {}
     }
@@ -684,7 +677,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                         triggerSilentScreenshot(null);
                     }
                 });
-        ssBtn.setContentDescription("Ambil screenshot senyap tanpa bunyi dan notifikasi. Tekan lama untuk pengaturan gestur 3 jari.");
+        ssBtn.setContentDescription("Ambil screenshot senyap tanpa bunyi dan notifikasi. Tekan lama untuk membuka pengaturan.");
         ssBtn.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
@@ -925,24 +918,19 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 listener);
     }
 
-    private boolean applyThreeFingerGestureFlag(boolean enabled) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return false;
-        }
+    private void clearTouchExplorationFlags() {
         try {
             AccessibilityServiceInfo info = getServiceInfo();
-            if (info == null) return false;
-            int mask = AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
-                    | AccessibilityServiceInfo.FLAG_REQUEST_MULTI_FINGER_GESTURES;
-            if (enabled) {
-                info.flags |= mask;
-            } else {
-                info.flags &= ~mask;
+            if (info == null) return;
+            int mask = AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                mask |= AccessibilityServiceInfo.FLAG_REQUEST_MULTI_FINGER_GESTURES;
             }
-            setServiceInfo(info);
-            return true;
+            if ((info.flags & mask) != 0) {
+                info.flags &= ~mask;
+                setServiceInfo(info);
+            }
         } catch (Exception ignored) {
-            return false;
         }
     }
 
@@ -1090,17 +1078,6 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (floatingPipOverlay != null && floatingPipOverlay.isShowing()) {
             floatingPipOverlay.refresh();
         }
-    }
-
-    @Override
-    protected boolean onGesture(int gestureId) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                && gestureId == AccessibilityService.GESTURE_3_FINGER_SWIPE_DOWN
-                && SilentScreenshotHelper.isThreeFingerGlobalEnabled(this)) {
-            triggerSilentScreenshot(null);
-            return true;
-        }
-        return super.onGesture(gestureId);
     }
 
     @Override
