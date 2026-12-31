@@ -1,6 +1,7 @@
 package id.pribadi.iphone15launcher;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -69,6 +70,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private volatile String foregroundPackage = "";
     private FloatingPipOverlay floatingPipOverlay;
     private FloatingOsBoxOverlay floatingOsBoxOverlay;
+    private SilentScreenshotHelper silentScreenshotHelper;
+    private boolean bubbleHiddenForCapture = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final Typeface fontMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -104,6 +107,23 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (svc != null && svc.floatingOsBoxOverlay != null) {
             svc.collapseMenu();
             return svc.floatingOsBoxOverlay.showApp(appId);
+        }
+        return false;
+    }
+
+    public static boolean triggerSilentScreenshotIfRunning(SilentScreenshotHelper.CaptureListener listener) {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null && svc.silentScreenshotHelper != null) {
+            svc.triggerSilentScreenshot(listener);
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean setThreeFingerGlobalEnabledIfRunning(boolean enabled) {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null) {
+            return svc.applyThreeFingerGestureFlag(enabled);
         }
         return false;
     }
@@ -202,6 +222,26 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 p.setStrokeWidth(Math.max(2f, r * 0.18f));
                 rect.set(cx + g, cy + g, cx + b + g, cy + b + g);
                 canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, p);
+            } else if ("screenshot".equals(kind)) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(2f, r * 0.20f));
+                float arm = r * 0.42f;
+                float left = cx - r * 0.82f;
+                float right = cx + r * 0.82f;
+                float top = cy - r * 0.62f;
+                float bottom = cy + r * 0.62f;
+                // Four viewfinder corner brackets
+                canvas.drawLine(left, top + arm, left, top, p);
+                canvas.drawLine(left, top, left + arm, top, p);
+                canvas.drawLine(right - arm, top, right, top, p);
+                canvas.drawLine(right, top, right, top + arm, p);
+                canvas.drawLine(left, bottom - arm, left, bottom, p);
+                canvas.drawLine(left, bottom, left + arm, bottom, p);
+                canvas.drawLine(right - arm, bottom, right, bottom, p);
+                canvas.drawLine(right, bottom, right, bottom - arm, p);
+                // Center dot
+                p.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(cx, cy, Math.max(2f, r * 0.22f), p);
             }
         }
     }
@@ -251,6 +291,13 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         } catch (Exception ignored) {
             floatingOsBoxOverlay = null;
         }
+        try {
+            silentScreenshotHelper = new SilentScreenshotHelper(this);
+        } catch (Exception ignored) {
+            silentScreenshotHelper = null;
+        }
+        // Only enable global 3-finger touch exploration if user explicitly opted in
+        applyThreeFingerGestureFlag(SilentScreenshotHelper.isThreeFingerGlobalEnabled(this));
         FakeGpsManager.addListener(this);
         try { refreshMenuState(); } catch (Exception ignored) {}
     }
@@ -314,7 +361,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         dotLp.setMargins(0, dp(6), dp(6), 0);
         bubbleContainer.addView(bubbleGpsDot, dotLp);
 
-        bubbleContainer.setContentDescription("Pintasan Aksesibilitas Volume, PiP, dan Fake GPS");
+        bubbleContainer.setContentDescription("Pintasan Aksesibilitas Volume, PiP, Screenshot Senyap, dan Fake GPS. Tekan lama untuk Screenshot Senyap.");
         setupBubbleTouch(touchSize);
 
         try {
@@ -328,6 +375,16 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             private int startX, startY;
             private float touchX, touchY;
             private boolean dragged;
+            private boolean longPressed;
+            private final Runnable longPressRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    if (!dragged) {
+                        longPressed = true;
+                        triggerSilentScreenshot(null);
+                    }
+                }
+            };
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -339,12 +396,16 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                         touchX = event.getRawX();
                         touchY = event.getRawY();
                         dragged = false;
+                        longPressed = false;
+                        mainHandler.removeCallbacks(longPressRunnable);
+                        mainHandler.postDelayed(longPressRunnable, 550L);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         int dx = Math.round(event.getRawX() - touchX);
                         int dy = Math.round(event.getRawY() - touchY);
                         if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) {
                             dragged = true;
+                            mainHandler.removeCallbacks(longPressRunnable);
                         }
                         if (dragged) {
                             bubbleParams.x = clamp(startX + dx, 0, dm.widthPixels - bubbleSize);
@@ -358,6 +419,10 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                         return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
+                        mainHandler.removeCallbacks(longPressRunnable);
+                        if (longPressed) {
+                            return true;
+                        }
                         if (!dragged) {
                             toggleMenu();
                         } else {
@@ -611,7 +676,25 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         });
         menuPanel.addView(netBtnContainer, makeBtnLp(4));
 
-        // --- SECTION 5: OS BOX MINI DESKTOP ---
+        // --- SECTION 5: SILENT SCREENSHOT ---
+        LinearLayout ssBtn = makeIconPillButton("screenshot", "SS Senyap", 0xCC334155,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerSilentScreenshot(null);
+                    }
+                });
+        ssBtn.setContentDescription("Ambil screenshot senyap tanpa bunyi dan notifikasi. Tekan lama untuk pengaturan gestur 3 jari.");
+        ssBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openHubSettings();
+                return true;
+            }
+        });
+        menuPanel.addView(ssBtn, makeBtnLp(4));
+
+        // --- SECTION 6: OS BOX MINI DESKTOP ---
         LinearLayout osBoxBtn = makeIconPillButton("osbox", "OS Box", 0xCC1D4ED8,
                 new View.OnClickListener() {
                     @Override
@@ -705,7 +788,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         int bubbleSize = dp(48);
         int panelW = dp(92);
         int gap = dp(6);
-        int estPanelH = dp(446);
+        int estPanelH = dp(502);
 
         boolean bubbleOnRight = (bubbleParams.x + bubbleSize / 2) >= (dm.widthPixels / 2);
         menuParams.x = bubbleOnRight
@@ -799,6 +882,67 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         collapseMenu();
         if (floatingOsBoxOverlay != null) {
             floatingOsBoxOverlay.toggleOrShow(null);
+        }
+    }
+
+    private void openHubSettings() {
+        collapseMenu();
+        try {
+            Intent i = new Intent(this, AccessibilityHubActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void triggerSilentScreenshot(final SilentScreenshotHelper.CaptureListener listener) {
+        collapseMenu();
+        if (silentScreenshotHelper == null) {
+            if (listener != null) {
+                listener.onCaptureFinished(false, "Modul screenshot senyap belum siap.");
+            }
+            return;
+        }
+        silentScreenshotHelper.captureSilently(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (bubbleContainer != null && bubbleContainer.getVisibility() == View.VISIBLE) {
+                            bubbleHiddenForCapture = true;
+                            bubbleContainer.setVisibility(View.INVISIBLE);
+                        }
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (bubbleHiddenForCapture && bubbleContainer != null) {
+                            bubbleContainer.setVisibility(View.VISIBLE);
+                        }
+                        bubbleHiddenForCapture = false;
+                    }
+                },
+                listener);
+    }
+
+    private boolean applyThreeFingerGestureFlag(boolean enabled) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return false;
+        }
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info == null) return false;
+            int mask = AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
+                    | AccessibilityServiceInfo.FLAG_REQUEST_MULTI_FINGER_GESTURES;
+            if (enabled) {
+                info.flags |= mask;
+            } else {
+                info.flags &= ~mask;
+            }
+            setServiceInfo(info);
+            return true;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 
@@ -949,6 +1093,17 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     }
 
     @Override
+    protected boolean onGesture(int gestureId) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && gestureId == AccessibilityService.GESTURE_3_FINGER_SWIPE_DOWN
+                && SilentScreenshotHelper.isThreeFingerGlobalEnabled(this)) {
+            triggerSilentScreenshot(null);
+            return true;
+        }
+        return super.onGesture(gestureId);
+    }
+
+    @Override
     public void onInterrupt() {
         collapseMenu();
     }
@@ -978,6 +1133,10 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (floatingOsBoxOverlay != null) {
             floatingOsBoxOverlay.destroy();
             floatingOsBoxOverlay = null;
+        }
+        if (silentScreenshotHelper != null) {
+            silentScreenshotHelper.shutdown();
+            silentScreenshotHelper = null;
         }
         if (windowManager != null && bubbleContainer != null) {
             try {
