@@ -378,47 +378,54 @@ public class NetworkMifiActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void refreshDiagnostics() {
+        if (isFinishing() || isDestroyed()) return;
         locPermBtn.setVisibility(hasLocationPermission() ? View.GONE : View.VISIBLE);
 
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-
-        Network activeNet = cm != null ? cm.getActiveNetwork() : null;
-        NetworkCapabilities caps = (cm != null && activeNet != null)
-                ? cm.getNetworkCapabilities(activeNet) : null;
-        LinkProperties lp = (cm != null && activeNet != null)
-                ? cm.getLinkProperties(activeNet) : null;
-
-        boolean onWifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
-        boolean onCell = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
-
-        StringBuilder summary = new StringBuilder();
-        detectedGatewayIp = "";
+        boolean onWifi = false;
+        boolean onCell = false;
+        WifiManager wm = null;
         String ipAddr = "-";
         String dnsList = "-";
+        detectedGatewayIp = "";
 
-        if (lp != null) {
-            for (LinkAddress la : lp.getLinkAddresses()) {
-                if (la.getAddress() instanceof Inet4Address) {
-                    ipAddr = la.getAddress().getHostAddress();
-                    break;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+
+            Network activeNet = cm != null ? cm.getActiveNetwork() : null;
+            NetworkCapabilities caps = (cm != null && activeNet != null)
+                    ? cm.getNetworkCapabilities(activeNet) : null;
+            LinkProperties lp = (cm != null && activeNet != null)
+                    ? cm.getLinkProperties(activeNet) : null;
+
+            onWifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            onCell = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+
+            if (lp != null) {
+                for (LinkAddress la : lp.getLinkAddresses()) {
+                    if (la.getAddress() instanceof Inet4Address) {
+                        ipAddr = la.getAddress().getHostAddress();
+                        break;
+                    }
                 }
-            }
-            for (RouteInfo ri : lp.getRoutes()) {
-                if (ri.isDefaultRoute() && ri.getGateway() instanceof Inet4Address) {
-                    detectedGatewayIp = ri.getGateway().getHostAddress();
-                    break;
+                for (RouteInfo ri : lp.getRoutes()) {
+                    if (ri.isDefaultRoute() && ri.getGateway() instanceof Inet4Address) {
+                        detectedGatewayIp = ri.getGateway().getHostAddress();
+                        break;
+                    }
                 }
+                StringBuilder dnsSb = new StringBuilder();
+                List<InetAddress> dns = lp.getDnsServers();
+                for (int i = 0; i < dns.size(); i++) {
+                    if (i > 0) dnsSb.append(", ");
+                    dnsSb.append(dns.get(i).getHostAddress());
+                }
+                if (dnsSb.length() > 0) dnsList = dnsSb.toString();
             }
-            StringBuilder dnsSb = new StringBuilder();
-            List<InetAddress> dns = lp.getDnsServers();
-            for (int i = 0; i < dns.size(); i++) {
-                if (i > 0) dnsSb.append(", ");
-                dnsSb.append(dns.get(i).getHostAddress());
-            }
-            if (dnsSb.length() > 0) dnsList = dnsSb.toString();
+        } catch (Exception ignored) {
         }
 
+        StringBuilder summary = new StringBuilder();
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(12));
 
@@ -426,7 +433,11 @@ public class NetworkMifiActivity extends Activity {
             badgeBg.setColor(0xFF16A34A);
             statusBadge.setText("WI-FI AKTIF");
 
-            WifiInfo info = wm.getConnectionInfo();
+            WifiInfo info = null;
+            try {
+                info = wm.getConnectionInfo();
+            } catch (Exception ignored) {
+            }
             String ssid = (info != null && info.getSSID() != null)
                     ? info.getSSID().replace("\"", "") : "-";
             if ("<unknown ssid>".equalsIgnoreCase(ssid)) {
@@ -494,7 +505,13 @@ public class NetworkMifiActivity extends Activity {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            int sec = info.getCurrentSecurityType();
+            int sec;
+            try {
+                sec = info.getCurrentSecurityType();
+            } catch (Exception e) {
+                setSecurityBadge("PERLU CEK", 0xFFD97706, "Detail keamanan Wi-Fi tidak dapat dibaca.");
+                return;
+            }
             switch (sec) {
                 case WifiInfo.SECURITY_TYPE_SAE:
                 case WifiInfo.SECURITY_TYPE_EAP_WPA3_ENTERPRISE:

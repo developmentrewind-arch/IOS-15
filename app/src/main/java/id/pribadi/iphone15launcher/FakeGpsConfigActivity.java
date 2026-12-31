@@ -140,7 +140,8 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         warnBg.setCornerRadius(dp(14));
         warnBg.setStroke(dp(1), 0x66F59E0B);
         warningText.setBackground(warnBg);
-        warningText.setVisibility(getIntent().getBooleanExtra("show_mock_hint", false) ? View.VISIBLE : View.GONE);
+        boolean showHint = getIntent() != null && getIntent().getBooleanExtra("show_mock_hint", false);
+        warningText.setVisibility(showHint ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams warnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         warnLp.bottomMargin = dp(12);
@@ -364,6 +365,7 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
 
     @Override
     public void onFakeGpsStateChanged(boolean active, String label, double lat, double lng) {
+        if (isFinishing() || isDestroyed()) return;
         refreshStatusUi();
     }
 }

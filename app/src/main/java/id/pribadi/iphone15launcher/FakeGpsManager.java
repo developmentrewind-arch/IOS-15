@@ -95,7 +95,10 @@ public final class FakeGpsManager {
             @Override
             public void run() {
                 for (StatusListener l : listeners) {
-                    l.onFakeGpsStateChanged(isRunning, label, lat, lng);
+                    try {
+                        l.onFakeGpsStateChanged(isRunning, label, lat, lng);
+                    } catch (Exception ignored) {
+                    }
                 }
             }
         });
@@ -106,12 +109,16 @@ public final class FakeGpsManager {
     }
 
     private static void loadSavedState(Context ctx) {
-        SharedPreferences sp = prefs(ctx);
-        activeLabel = sp.getString(KEY_LABEL, DEFAULT_LABEL);
+        if (ctx == null) return;
         try {
+            SharedPreferences sp = prefs(ctx);
+            activeLabel = sp.getString(KEY_LABEL, DEFAULT_LABEL);
             activeLat = Double.parseDouble(sp.getString(KEY_LAT, String.valueOf(DEFAULT_LAT)));
             activeLng = Double.parseDouble(sp.getString(KEY_LNG, String.valueOf(DEFAULT_LNG)));
-        } catch (NumberFormatException e) {
+        } catch (Exception e) {
+            if (activeLabel == null || activeLabel.trim().isEmpty()) {
+                activeLabel = DEFAULT_LABEL;
+            }
             activeLat = DEFAULT_LAT;
             activeLng = DEFAULT_LNG;
         }

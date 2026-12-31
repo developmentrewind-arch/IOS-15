@@ -67,6 +67,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private View netIndicatorDot;
     private boolean menuExpanded = false;
     private volatile String foregroundPackage = "";
+    private FloatingPipOverlay floatingPipOverlay;
+    private FloatingOsBoxOverlay floatingOsBoxOverlay;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final Typeface fontMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -93,6 +95,15 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (svc != null) {
             svc.triggerAutoPipNow();
             return true;
+        }
+        return false;
+    }
+
+    public static boolean showFloatingOsBoxIfRunning(String appId) {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null && svc.floatingOsBoxOverlay != null) {
+            svc.collapseMenu();
+            return svc.floatingOsBoxOverlay.showApp(appId);
         }
         return false;
     }
@@ -177,6 +188,20 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 canvas.drawArc(rect, 225f, 90f, false, p);
                 p.setStyle(Paint.Style.FILL);
                 canvas.drawCircle(cx, base - r * 0.08f, Math.max(2f, r * 0.17f), p);
+            } else if ("osbox".equals(kind)) {
+                p.setStyle(Paint.Style.FILL);
+                float g = r * 0.16f;
+                float b = r * 0.72f;
+                rect.set(cx - b - g, cy - b - g, cx - g, cy - g);
+                canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, p);
+                rect.set(cx + g, cy - b - g, cx + b + g, cy - g);
+                canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, p);
+                rect.set(cx - b - g, cy + g, cx - g, cy + b + g);
+                canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(2f, r * 0.18f));
+                rect.set(cx + g, cy + g, cx + b + g, cy + b + g);
+                canvas.drawRoundRect(rect, r * 0.18f, r * 0.18f, p);
             }
         }
     }
@@ -195,10 +220,39 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        createFloatingBubble();
-        createMenuPanel();
+        try { createFloatingBubble(); } catch (Exception ignored) {}
+        try { createMenuPanel(); } catch (Exception ignored) {}
+        try {
+            floatingPipOverlay = new FloatingPipOverlay(
+                    this,
+                    windowManager,
+                    audioManager,
+                    new FloatingPipOverlay.Host() {
+                        @Override
+                        public String getForegroundPackage() {
+                            return foregroundPackage;
+                        }
+
+                        @Override
+                        public boolean performAction(int globalAction) {
+                            return performGlobalAction(globalAction);
+                        }
+
+                        @Override
+                        public void onOpenStatusSheet() {
+                            openAutoPipStatusScreen();
+                        }
+                    });
+        } catch (Exception ignored) {
+            floatingPipOverlay = null;
+        }
+        try {
+            floatingOsBoxOverlay = new FloatingOsBoxOverlay(this, windowManager);
+        } catch (Exception ignored) {
+            floatingOsBoxOverlay = null;
+        }
         FakeGpsManager.addListener(this);
-        refreshMenuState();
+        try { refreshMenuState(); } catch (Exception ignored) {}
     }
 
     private int overlayType() {
@@ -555,7 +609,17 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                 openNetworkMifiPanel();
             }
         });
-        menuPanel.addView(netBtnContainer, makeBtnLp(2));
+        menuPanel.addView(netBtnContainer, makeBtnLp(4));
+
+        // --- SECTION 5: OS BOX MINI DESKTOP ---
+        LinearLayout osBoxBtn = makeIconPillButton("osbox", "OS Box", 0xCC1D4ED8,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openOsBoxDesktop();
+                    }
+                });
+        menuPanel.addView(osBoxBtn, makeBtnLp(2));
     }
 
     private LinearLayout.LayoutParams makeBtnLp(int bottomMarginDp) {
@@ -641,7 +705,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         int bubbleSize = dp(48);
         int panelW = dp(92);
         int gap = dp(6);
-        int estPanelH = dp(390);
+        int estPanelH = dp(446);
 
         boolean bubbleOnRight = (bubbleParams.x + bubbleSize / 2) >= (dm.widthPixels / 2);
         menuParams.x = bubbleOnRight
@@ -707,60 +771,10 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     private void triggerAutoPipNow() {
         collapseMenu();
-        final VideoPlaybackDetector.DetectedSession session =
-                VideoPlaybackDetector.detectBestSession(this, foregroundPackage);
-
-        if (session == null) {
-            Toast.makeText(this,
-                    "Belum ada video aktif. Putar video dulu, lalu ketuk Mini PiP.",
-                    Toast.LENGTH_SHORT).show();
-            openAutoPipStatusScreen();
+        if (floatingPipOverlay == null) {
             return;
         }
-
-        final String detail = TextUtils.isEmpty(session.title)
-                ? session.appName
-                : session.appName + " · " + session.title;
-
-        // Resume paused media session so Android keeps playback active in PiP
-        if (session.fromMediaSession && !session.isPlaying) {
-            VideoPlaybackDetector.resumePlaybackIfPaused(this, session.packageName);
-        }
-
-        boolean inForeground = session.packageName.equals(foregroundPackage);
-        if (inForeground) {
-            long delay = (session.fromMediaSession && !session.isPlaying) ? 180L : 60L;
-            Toast.makeText(this, "Mode PiP: " + detail, Toast.LENGTH_SHORT).show();
-            mainHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
-                    if (!ok) {
-                        openAutoPipStatusScreen();
-                    }
-                }
-            }, delay);
-        } else {
-            // Video is playing in another app: bring it forward first, then trigger Home for PiP
-            try {
-                Intent launch = getPackageManager().getLaunchIntentForPackage(session.packageName);
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                    startActivity(launch);
-                    Toast.makeText(this, "Mode PiP: " + detail, Toast.LENGTH_SHORT).show();
-                    mainHandler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            performGlobalAction(GLOBAL_ACTION_HOME);
-                        }
-                    }, 520L);
-                } else {
-                    openAutoPipStatusScreen();
-                }
-            } catch (Exception e) {
-                openAutoPipStatusScreen();
-            }
-        }
+        floatingPipOverlay.toggle();
     }
 
     private void openAutoPipStatusScreen() {
@@ -776,12 +790,15 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     private void openNetworkMifiPanel() {
         collapseMenu();
-        try {
-            Intent i = new Intent(this, NetworkMifiActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(i);
-        } catch (Exception e) {
-            Toast.makeText(this, "Tidak dapat membuka Panel MiFi & Wi-Fi.", Toast.LENGTH_SHORT).show();
+        if (floatingOsBoxOverlay != null) {
+            floatingOsBoxOverlay.toggleOrShow(OsBoxModels.APP_NETWORK);
+        }
+    }
+
+    private void openOsBoxDesktop() {
+        collapseMenu();
+        if (floatingOsBoxOverlay != null) {
+            floatingOsBoxOverlay.toggleOrShow(null);
         }
     }
 
@@ -799,16 +816,19 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     private void refreshMenuState() {
         if (audioManager != null && volPctBadge != null && muteBtn != null) {
-            int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int pct = Math.round((cur * 100f) / max);
-            volPctBadge.setText("Vol " + pct + "%");
-            boolean muted = cur == 0;
-            muteBtn.setText(muted ? "Suara" : "Senyap");
-            GradientDrawable mb = new GradientDrawable();
-            mb.setColor(muted ? 0xCCDC2626 : 0xCC272A30);
-            mb.setCornerRadius(dp(14));
-            muteBtn.setBackground(mb);
+            try {
+                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int pct = Math.round((cur * 100f) / max);
+                volPctBadge.setText("Vol " + pct + "%");
+                boolean muted = cur == 0;
+                muteBtn.setText(muted ? "Suara" : "Senyap");
+                GradientDrawable mb = new GradientDrawable();
+                mb.setColor(muted ? 0xCCDC2626 : 0xCC272A30);
+                mb.setCornerRadius(dp(14));
+                muteBtn.setBackground(mb);
+            } catch (Exception ignored) {
+            }
         }
 
         if (pipBtnContainer != null && pipBtnLabel != null && pipIndicatorDot != null) {
@@ -892,7 +912,11 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     @Override
     public void onFakeGpsStateChanged(boolean active, String label, double lat, double lng) {
-        refreshMenuState();
+        if (!connected) return;
+        try {
+            refreshMenuState();
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -906,13 +930,21 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (TextUtils.isEmpty(pkg)
                 || pkg.equals("com.android.systemui")
                 || pkg.contains("inputmethod")
-                || pkg.contains("keyboard")
-                || pkg.equals(getPackageName())) {
+                || pkg.contains("keyboard")) {
+            return;
+        }
+        if (pkg.equals(getPackageName())) {
+            if (floatingPipOverlay != null) {
+                floatingPipOverlay.notifyLauncherEntered();
+            }
             return;
         }
         foregroundPackage = pkg;
         if (menuExpanded) {
             refreshMenuState();
+        }
+        if (floatingPipOverlay != null && floatingPipOverlay.isShowing()) {
+            floatingPipOverlay.refresh();
         }
     }
 
@@ -939,6 +971,14 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         mainHandler.removeCallbacksAndMessages(null);
         FakeGpsManager.removeListener(this);
         collapseMenu();
+        if (floatingPipOverlay != null) {
+            floatingPipOverlay.destroy();
+            floatingPipOverlay = null;
+        }
+        if (floatingOsBoxOverlay != null) {
+            floatingOsBoxOverlay.destroy();
+            floatingOsBoxOverlay = null;
+        }
         if (windowManager != null && bubbleContainer != null) {
             try {
                 windowManager.removeView(bubbleContainer);

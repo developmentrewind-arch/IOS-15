@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -13,6 +15,7 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.view.KeyEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -51,6 +54,9 @@ public final class VideoPlaybackDetector {
         public final boolean isPlaying;
         public final boolean isLikelyVideo;
         public final boolean fromMediaSession;
+        public final Bitmap artwork;
+        public final long positionMs;
+        public final long durationMs;
 
         public DetectedSession(
                 String packageName,
@@ -58,13 +64,19 @@ public final class VideoPlaybackDetector {
                 String title,
                 boolean isPlaying,
                 boolean isLikelyVideo,
-                boolean fromMediaSession) {
+                boolean fromMediaSession,
+                Bitmap artwork,
+                long positionMs,
+                long durationMs) {
             this.packageName = packageName;
             this.appName = appName;
             this.title = title;
             this.isPlaying = isPlaying;
             this.isLikelyVideo = isLikelyVideo;
             this.fromMediaSession = fromMediaSession;
+            this.artwork = artwork;
+            this.positionMs = positionMs;
+            this.durationMs = durationMs;
         }
     }
 
@@ -182,15 +194,24 @@ public final class VideoPlaybackDetector {
 
             MediaMetadata meta = mc.getMetadata();
             String title = "";
+            Bitmap artwork = null;
+            long durationMs = 0L;
             if (meta != null) {
                 CharSequence t = meta.getText(MediaMetadata.METADATA_KEY_TITLE);
                 if (t == null) t = meta.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
                 if (t != null) title = t.toString();
+                artwork = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                if (artwork == null) artwork = meta.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                if (artwork == null) artwork = meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+                durationMs = Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION));
             }
+            long positionMs = state != null ? Math.max(0L, state.getPosition()) : 0L;
 
             boolean likelyVideo = isLikelyVideoPackage(ctx, pkg);
             String appName = resolveAppName(ctx, pkg);
-            DetectedSession ds = new DetectedSession(pkg, appName, title, playing, likelyVideo, true);
+            DetectedSession ds = new DetectedSession(
+                    pkg, appName, title, playing, likelyVideo, true,
+                    artwork, positionMs, durationMs);
 
             if (playing && likelyVideo && playingVideo == null) {
                 playingVideo = ds;
@@ -219,7 +240,10 @@ public final class VideoPlaybackDetector {
                     "",
                     false,
                     true,
-                    false);
+                    false,
+                    null,
+                    0L,
+                    0L);
         }
         return null;
     }
@@ -258,6 +282,44 @@ public final class VideoPlaybackDetector {
                 }
             }
         }
+        dispatchMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
         return false;
+    }
+
+    public static void skipPrevious(Context ctx, String targetPkg) {
+        for (MediaController mc : getActiveControllers(ctx)) {
+            if (TextUtils.isEmpty(targetPkg) || targetPkg.equals(mc.getPackageName())) {
+                try {
+                    mc.getTransportControls().skipToPrevious();
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        dispatchMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+    }
+
+    public static void skipNext(Context ctx, String targetPkg) {
+        for (MediaController mc : getActiveControllers(ctx)) {
+            if (TextUtils.isEmpty(targetPkg) || targetPkg.equals(mc.getPackageName())) {
+                try {
+                    mc.getTransportControls().skipToNext();
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        dispatchMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_NEXT);
+    }
+
+    private static void dispatchMediaKey(Context ctx, int keyCode) {
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+            }
+        } catch (Exception ignored) {
+        }
     }
 }
