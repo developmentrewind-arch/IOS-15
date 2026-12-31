@@ -1,10 +1,13 @@
 package id.pribadi.iphone15launcher;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.TextUtils;
@@ -34,8 +37,12 @@ public class MiniVideoPipActivity extends Activity {
     private TextView detectedSubtitle;
     private TextView enterPipBtn;
     private TextView playPauseBtn;
+    private static final int REQ_POST_NOTIFICATIONS = 302;
+
     private TextView accStatusBtn;
     private TextView notifStatusBtn;
+    private TextView autoSuggestBtn;
+    private TextView resetMutedBtn;
 
     private VideoPlaybackDetector.DetectedSession currentSession;
 
@@ -89,7 +96,7 @@ public class MiniVideoPipActivity extends Activity {
         card.addView(header);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Mendeteksi video yang sedang diputar secara otomatis tanpa memilih file atau mengisi URL.");
+        subtitle.setText("Otomatis menyarankan Mini PiP saat video mulai diputar di situs web mana pun (semua browser) atau aplikasi video.");
         subtitle.setTextColor(0xB3FFFFFF);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
@@ -148,7 +155,22 @@ public class MiniVideoPipActivity extends Activity {
                 refreshState();
             }
         });
-        sessionBox.addView(playPauseBtn, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams ppsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        ppsLp.bottomMargin = dp(8);
+        sessionBox.addView(playPauseBtn, ppsLp);
+
+        TextView realVideoBtn = makeActionChip("PiP Otomatis Sekarang", 0xFF0F766E, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SmartAutoPipEngine.launch(MiniVideoPipActivity.this,
+                        currentSession != null ? currentSession.packageName : "",
+                        currentSession != null ? currentSession.mediaUri : "",
+                        false);
+                finish();
+            }
+        });
+        sessionBox.addView(realVideoBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
         LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
@@ -186,11 +208,48 @@ public class MiniVideoPipActivity extends Activity {
         });
         LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        nLp.bottomMargin = dp(10);
+        nLp.bottomMargin = dp(8);
         card.addView(notifStatusBtn, nLp);
 
+        autoSuggestBtn = makeActionChip("Notifikasi Saran Otomatis: ON", 0x9916A34A, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !AutoPipSuggestionNotifier.isEnabled(MiniVideoPipActivity.this);
+                AutoPipSuggestionNotifier.setEnabled(MiniVideoPipActivity.this, next);
+                if (next && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(
+                            new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                            REQ_POST_NOTIFICATIONS);
+                } else if (next) {
+                    IosNotificationService.requestPipReevaluation();
+                }
+                refreshState();
+            }
+        });
+        LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        asLp.bottomMargin = dp(8);
+        card.addView(autoSuggestBtn, asLp);
+
+        resetMutedBtn = makeActionChip("Reset Daftar Aplikasi Diabaikan", 0x44FFFFFF, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                AutoPipSuggestionNotifier.clearMutedPackages(MiniVideoPipActivity.this);
+                Toast.makeText(MiniVideoPipActivity.this,
+                        "Semua situs & aplikasi akan kembali memberi saran Mini PiP.",
+                        Toast.LENGTH_SHORT).show();
+                refreshState();
+            }
+        });
+        LinearLayout.LayoutParams rmLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        rmLp.bottomMargin = dp(10);
+        card.addView(resetMutedBtn, rmLp);
+
         TextView note = new TextView(this);
-        note.setText("Catatan: Dukungan layar mini (PiP) otomatis mengikuti kebijakan aplikasi video di Android (misalnya YouTube, Chrome, VLC, MX Player, atau Galeri).");
+        note.setText("Catatan: Notifikasi saran otomatis muncul ketika video mulai diputar (bukan hanya lewat di layar) agar aman tanpa membaca isi halaman pribadi. Berlaku di semua browser & aplikasi video.");
         note.setTextColor(0x8FFFFFFF);
         note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
@@ -285,8 +344,28 @@ public class MiniVideoPipActivity extends Activity {
                 accOn ? "Aksesibilitas: AKTIF" : "Aktifkan Aksesibilitas (Wajib)",
                 accOn ? 0x9916A34A : 0xCC2563EB);
         stylePermissionButton(notifStatusBtn,
-                notifOn ? "Akses Notifikasi: AKTIF" : "Aktifkan Akses Notifikasi (Deteksi Judul & Play)",
+                notifOn ? "Akses Notifikasi: AKTIF" : "Aktifkan Akses Notifikasi (Deteksi Semua Situs)",
                 notifOn ? 0x9916A34A : 0x33FFFFFF);
+        boolean autoSuggestOn = AutoPipSuggestionNotifier.isEnabled(this);
+        stylePermissionButton(autoSuggestBtn,
+                autoSuggestOn ? "Saran Otomatis Semua Situs: ON" : "Saran Otomatis Semua Situs: OFF",
+                autoSuggestOn ? 0x9916A34A : 0x44475569);
+        int mutedCount = AutoPipSuggestionNotifier.getMutedPackageCount(this);
+        if (mutedCount > 0) {
+            resetMutedBtn.setVisibility(View.VISIBLE);
+            resetMutedBtn.setText("Reset Aplikasi Diabaikan (" + mutedCount + ")");
+        } else {
+            resetMutedBtn.setVisibility(View.GONE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            IosNotificationService.requestPipReevaluation();
+            refreshState();
+        }
     }
 
     private void stylePermissionButton(TextView btn, String text, int color) {

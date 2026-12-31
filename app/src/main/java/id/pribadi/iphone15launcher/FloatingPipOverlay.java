@@ -80,8 +80,13 @@ final class FloatingPipOverlay {
         @Override
         public void run() {
             if (!showing) return;
-            refresh();
-            handler.postDelayed(this, 1000L);
+            try {
+                refresh();
+            } catch (Exception ignored) {
+            }
+            if (showing) {
+                handler.postDelayed(this, 1000L);
+            }
         }
     };
 
@@ -127,6 +132,7 @@ final class FloatingPipOverlay {
         try {
             windowManager.addView(rootCard, params);
             showing = true;
+            AutoPipSuggestionNotifier.cancel(service);
             handler.removeCallbacks(tickRunnable);
             handler.postDelayed(tickRunnable, 1000L);
         } catch (Exception ignored) {
@@ -135,6 +141,12 @@ final class FloatingPipOverlay {
 
     void hide() {
         handler.removeCallbacks(tickRunnable);
+        if (artView != null) {
+            try {
+                artView.setImageBitmap(null);
+            } catch (Exception ignored) {
+            }
+        }
         if (!showing || windowManager == null || rootCard == null) return;
         try {
             windowManager.removeView(rootCard);
@@ -344,10 +356,10 @@ final class FloatingPipOverlay {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mrLp.topMargin = dp(6);
 
-        TextView nativePipBtn = makePill("PiP Asli", 0x331E3A8A, 10, new View.OnClickListener() {
+        TextView smartPipBtn = makePill("PiP Otomatis", 0xFF16A34A, 10, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                tryNativeSystemPip();
+                SmartAutoPipEngine.launch(service, currentPkg, "", false);
             }
         });
         TextView splitBtn = makePill("Layar Belah", 0x330F766E, 10, new View.OnClickListener() {
@@ -361,14 +373,21 @@ final class FloatingPipOverlay {
                 }
             }
         });
-        openAppBtn = makePill("Buka", 0x26FFFFFF, 10, new View.OnClickListener() {
+        openAppBtn = makePill("Video HP", 0x26FFFFFF, 10, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openDetectedOrStatus();
+                try {
+                    Intent i = new Intent(service, RealVideoPipActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    service.startActivity(i);
+                    hide();
+                } catch (Exception ignored) {
+                    openDetectedOrStatus();
+                }
             }
         });
 
-        modeRow.addView(nativePipBtn, makeModeLp(2));
+        modeRow.addView(smartPipBtn, makeModeLp(2));
         modeRow.addView(splitBtn, makeModeLp(2));
         modeRow.addView(openAppBtn, makeModeLp(2));
         rootCard.addView(modeRow, mrLp);
@@ -562,7 +581,7 @@ final class FloatingPipOverlay {
                 progressBar.setProgress(s.isPlaying ? 1000 : 0);
                 timeView.setText(s.fromMediaSession ? "Live / Stream" : "Kontrol media aktif");
             }
-            openAppBtn.setText("Buka");
+            openAppBtn.setText("Video HP");
         } else {
             currentPkg = "";
             dotBg.setColor(0xFF64748B);
@@ -576,7 +595,7 @@ final class FloatingPipOverlay {
             progressBar.setProgress(0);
             timeView.setText("--:-- / --:--");
             playPauseBtn.setText("▶");
-            openAppBtn.setText("Status");
+            openAppBtn.setText("Video HP");
         }
         statusDot.setBackground(dotBg);
 

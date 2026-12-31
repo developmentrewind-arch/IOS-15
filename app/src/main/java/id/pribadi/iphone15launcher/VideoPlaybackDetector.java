@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Detects real-time active video/media playback across installed apps using
@@ -33,19 +34,39 @@ public final class VideoPlaybackDetector {
     private static final String PREFS_NAME = "iphone15_launcher_prefs";
     private static final String KEY_AUTO_PIP_WATCH = "auto_pip_watch_enabled";
 
+    private static final Set<String> KNOWN_BROWSER_KEYWORDS = new HashSet<>(Arrays.asList(
+            "chrome", "brave", "firefox", "mozilla", "opera", "microsoft.emmx", "edge",
+            "sbrowser", "samsung.android.app.sbrowser", "browser", "duckduckgo", "kiwi",
+            "vivaldi", "yandex", "ucmobile", "uc.browser", "puffin", "aloha", "phoenix",
+            "soul", "via", "mint", "maxthon", "jelly", "focus", "chromium", "webview",
+            "heytap.browser", "coloros.browser", "oppo.browser", "mi.globalbrowser",
+            "sec.android.app.sbrowser", "torproject"
+    ));
+
     private static final Set<String> KNOWN_VIDEO_KEYWORDS = new HashSet<>(Arrays.asList(
             "youtube", "vlc", "mxtech", "netflix", "disney", "vidio", "twitch",
             "primevideo", "amazon.avod", "iqiyi", "wetv", "viu", "bilibili",
             "dailymotion", "tiktok", "musically", "instagram", "facebook",
-            "chrome", "brave", "firefox", "opera", "microsoft.emmx", "browser",
+            "twitter", "com.twitter", "x.android", "reddit", "vimeo", "rumble",
+            "kick", "threads", "snapchat", "pinterest", "linkedin", "tumblr",
+            "weibo", "crunchyroll", "peacock", "hulu", "tubi", "pluto",
+            "paramount", "weverse", "viki", "loklok", "kodi", "mpv",
+            "just.player", "nplayer", "bsplayer", "jellyfin", "plex", "emby",
             "gallery", "photos", "videoplayer", "video", "movie", "tv", "stream",
             "telegram", "whatsapp", "hbomax", "hotstar", "catchplay", "visionplus"
     ));
 
     private static final Set<String> KNOWN_AUDIO_ONLY_KEYWORDS = new HashSet<>(Arrays.asList(
             "spotify", "joox", "resso", "soundcloud", "deezer", "tidal",
-            "apple.android.music", "music", "audio", "podcast", "radio"
+            "apple.android.music", "music", "audio", "podcast", "radio", "voicerecorder",
+            "recorder", "audiobook", "audible"
     ));
+
+    private static final Set<String> cachedBrowserPackages = new HashSet<>();
+    private static volatile long browserCacheTimeMs = 0L;
+    private static final ConcurrentHashMap<String, String> appNameCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> videoPkgCache = new ConcurrentHashMap<>();
+    private static volatile long videoCacheTimeMs = 0L;
 
     public static final class DetectedSession {
         public final String packageName;
@@ -57,6 +78,7 @@ public final class VideoPlaybackDetector {
         public final Bitmap artwork;
         public final long positionMs;
         public final long durationMs;
+        public final String mediaUri;
 
         public DetectedSession(
                 String packageName,
@@ -68,6 +90,21 @@ public final class VideoPlaybackDetector {
                 Bitmap artwork,
                 long positionMs,
                 long durationMs) {
+            this(packageName, appName, title, isPlaying, isLikelyVideo,
+                    fromMediaSession, artwork, positionMs, durationMs, "");
+        }
+
+        public DetectedSession(
+                String packageName,
+                String appName,
+                String title,
+                boolean isPlaying,
+                boolean isLikelyVideo,
+                boolean fromMediaSession,
+                Bitmap artwork,
+                long positionMs,
+                long durationMs,
+                String mediaUri) {
             this.packageName = packageName;
             this.appName = appName;
             this.title = title;
@@ -77,6 +114,7 @@ public final class VideoPlaybackDetector {
             this.artwork = artwork;
             this.positionMs = positionMs;
             this.durationMs = durationMs;
+            this.mediaUri = mediaUri != null ? mediaUri : "";
         }
     }
 
@@ -110,11 +148,68 @@ public final class VideoPlaybackDetector {
 
     public static String resolveAppName(Context ctx, String pkg) {
         if (TextUtils.isEmpty(pkg)) return "";
+        String cached = appNameCache.get(pkg);
+        if (cached != null) return cached;
         try {
             PackageManager pm = ctx.getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            String label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            if (!TextUtils.isEmpty(label)) {
+                if (appNameCache.size() > 120) appNameCache.clear();
+                appNameCache.put(pkg, label);
+                return label;
+            }
+            return pkg;
         } catch (Exception e) {
             return pkg;
+        }
+    }
+
+    public static boolean isAudioOnlyPackage(String pkg) {
+        if (TextUtils.isEmpty(pkg)) return false;
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        for (String kw : KNOWN_AUDIO_ONLY_KEYWORDS) {
+            if (lower.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if the package is a web browser (capable of playing videos on any website).
+     * Combines known browser keywords with a cached HTTPS intent-handler lookup.
+     */
+    public static boolean isBrowserPackage(Context ctx, String pkg) {
+        if (TextUtils.isEmpty(pkg) || pkg.equals(ctx.getPackageName())) {
+            return false;
+        }
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        for (String kw : KNOWN_BROWSER_KEYWORDS) {
+            if (lower.contains(kw)) {
+                return true;
+            }
+        }
+        long now = System.currentTimeMillis();
+        synchronized (cachedBrowserPackages) {
+            if (now - browserCacheTimeMs > 300_000L || cachedBrowserPackages.isEmpty()) {
+                cachedBrowserPackages.clear();
+                browserCacheTimeMs = now;
+                try {
+                    Intent browse = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"));
+                    browse.addCategory(Intent.CATEGORY_BROWSABLE);
+                    List<ResolveInfo> list = ctx.getPackageManager().queryIntentActivities(
+                            browse, PackageManager.MATCH_DEFAULT_ONLY);
+                    if (list != null) {
+                        for (ResolveInfo ri : list) {
+                            if (ri.activityInfo != null && !TextUtils.isEmpty(ri.activityInfo.packageName)) {
+                                cachedBrowserPackages.add(ri.activityInfo.packageName);
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            return cachedBrowserPackages.contains(pkg);
         }
     }
 
@@ -122,16 +217,33 @@ public final class VideoPlaybackDetector {
         if (TextUtils.isEmpty(pkg) || pkg.equals(ctx.getPackageName())) {
             return false;
         }
+        long now = System.currentTimeMillis();
+        if (now - videoCacheTimeMs > 300_000L) {
+            videoPkgCache.clear();
+            videoCacheTimeMs = now;
+        }
+        Boolean cached = videoPkgCache.get(pkg);
+        if (cached != null) {
+            return cached;
+        }
+        boolean result = computeLikelyVideoPackage(ctx, pkg);
+        if (videoPkgCache.size() > 150) videoPkgCache.clear();
+        videoPkgCache.put(pkg, result);
+        return result;
+    }
+
+    private static boolean computeLikelyVideoPackage(Context ctx, String pkg) {
+        if (isBrowserPackage(ctx, pkg)) {
+            return true;
+        }
         String lower = pkg.toLowerCase(Locale.ROOT);
         for (String kw : KNOWN_VIDEO_KEYWORDS) {
             if (lower.contains(kw)) {
                 return true;
             }
         }
-        for (String kw : KNOWN_AUDIO_ONLY_KEYWORDS) {
-            if (lower.contains(kw)) {
-                return false;
-            }
+        if (isAudioOnlyPackage(pkg)) {
+            return false;
         }
         // Fallback: check if package declares ability to view video/*
         try {
@@ -246,6 +358,68 @@ public final class VideoPlaybackDetector {
                     0L);
         }
         return null;
+    }
+
+    /**
+     * Returns an actively playing MediaSession eligible for auto-PiP suggestion.
+     * Works universally for ALL websites inside any browser and ANY non-audio-only app.
+     * Never triggers on idle browser tabs or pure music/podcast players.
+     */
+    public static DetectedSession detectPlayingVideoSession(Context ctx, String foregroundPkg) {
+        List<MediaController> controllers = getActiveControllers(ctx);
+        DetectedSession playingBrowserOrVideo = null;
+        DetectedSession playingForegroundNonAudio = null;
+        DetectedSession playingAnyNonAudio = null;
+
+        for (MediaController mc : controllers) {
+            String pkg = mc.getPackageName();
+            if (TextUtils.isEmpty(pkg) || pkg.equals(ctx.getPackageName())) continue;
+
+            PlaybackState state = mc.getPlaybackState();
+            int st = state != null ? state.getState() : PlaybackState.STATE_NONE;
+            boolean playing = st == PlaybackState.STATE_PLAYING
+                    || st == PlaybackState.STATE_FAST_FORWARDING
+                    || st == PlaybackState.STATE_REWINDING;
+            if (!playing) continue;
+
+            boolean isBrowser = isBrowserPackage(ctx, pkg);
+            boolean likelyVideo = isBrowser || isLikelyVideoPackage(ctx, pkg);
+            boolean audioOnly = !isBrowser && isAudioOnlyPackage(pkg);
+            if (audioOnly) continue;
+
+            MediaMetadata meta = mc.getMetadata();
+            String title = "";
+            String mediaUri = "";
+            long durationMs = 0L;
+            if (meta != null) {
+                CharSequence t = meta.getText(MediaMetadata.METADATA_KEY_TITLE);
+                if (t == null) t = meta.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+                if (t != null) title = t.toString();
+                String rawUri = meta.getString(MediaMetadata.METADATA_KEY_MEDIA_URI);
+                if (!TextUtils.isEmpty(rawUri)) {
+                    mediaUri = rawUri.trim();
+                }
+                durationMs = Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION));
+            }
+            long positionMs = state != null ? Math.max(0L, state.getPosition()) : 0L;
+            DetectedSession ds = new DetectedSession(
+                    pkg, resolveAppName(ctx, pkg), title, true, likelyVideo, true,
+                    null, positionMs, durationMs, mediaUri);
+
+            if (likelyVideo && playingBrowserOrVideo == null) {
+                playingBrowserOrVideo = ds;
+            }
+            if (pkg.equals(foregroundPkg) && playingForegroundNonAudio == null) {
+                playingForegroundNonAudio = ds;
+            }
+            if (playingAnyNonAudio == null) {
+                playingAnyNonAudio = ds;
+            }
+        }
+
+        if (playingBrowserOrVideo != null) return playingBrowserOrVideo;
+        if (playingForegroundNonAudio != null) return playingForegroundNonAudio;
+        return playingAnyNonAudio;
     }
 
     public static void resumePlaybackIfPaused(Context ctx, String targetPkg) {

@@ -1,9 +1,14 @@
 package id.pribadi.iphone15launcher;
 
 import android.app.Notification;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
+import android.content.ComponentName;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import java.util.ArrayList;
@@ -39,6 +44,56 @@ public class IosNotificationService extends NotificationListenerService {
     private static volatile boolean connected = false;
     private static volatile IosNotificationService instance;
 
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final List<MediaController> watchedControllers = new ArrayList<>();
+    private MediaSessionManager mediaSessionManager;
+    private boolean sessionListenerRegistered = false;
+
+    private final Runnable evaluatePipRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!connected) return;
+            try {
+                if (!AutoPipSuggestionNotifier.isEnabled(IosNotificationService.this)
+                        || QuickAssistAccessibilityService.isPipOverlayShowing()) {
+                    return;
+                }
+                String fg = QuickAssistAccessibilityService.getCurrentForegroundPackage();
+                AutoPipSuggestionNotifier.evaluateAndNotify(IosNotificationService.this, fg);
+            } catch (Exception ignored) {
+            }
+        }
+    };
+
+    private final Runnable refreshAllRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!connected) return;
+            refreshAll();
+        }
+    };
+
+    private final MediaController.Callback controllerCallback = new MediaController.Callback() {
+        @Override
+        public void onPlaybackStateChanged(PlaybackState state) {
+            schedulePipCheck(450L);
+        }
+
+        @Override
+        public void onMetadataChanged(MediaMetadata metadata) {
+            schedulePipCheck(600L);
+        }
+    };
+
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
+            new MediaSessionManager.OnActiveSessionsChangedListener() {
+                @Override
+                public void onActiveSessionsChanged(List<MediaController> controllers) {
+                    bindControllerCallbacks(controllers);
+                    schedulePipCheck(500L);
+                }
+            };
+
     public static void setListener(Listener l) {
         listener = l;
     }
@@ -61,40 +116,118 @@ public class IosNotificationService extends NotificationListenerService {
         } catch (Exception ignored) {}
     }
 
+    public static void requestPipReevaluation() {
+        IosNotificationService svc = instance;
+        if (svc != null && connected) {
+            svc.schedulePipCheck(900L);
+        }
+    }
+
     @Override
     public void onListenerConnected() {
         instance = this;
         connected = true;
-        refreshAll();
+        registerMediaSessionWatcher();
+        scheduleRefreshAll(150L);
+        schedulePipCheck(1000L);
     }
 
     @Override
     public void onListenerDisconnected() {
         connected = false;
         instance = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        unregisterMediaSessionWatcher();
+    }
+
+    @Override
+    public void onDestroy() {
+        connected = false;
+        if (instance == this) instance = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        unregisterMediaSessionWatcher();
+        super.onDestroy();
     }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        refreshAll();
+        if (!connected) return;
+        scheduleRefreshAll(350L);
+        schedulePipCheck(650L);
     }
 
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
-        refreshAll();
+        if (!connected) return;
+        scheduleRefreshAll(350L);
+        schedulePipCheck(750L);
     }
 
-    private String resolveAppName(String pkg) {
+    private void scheduleRefreshAll(long delayMs) {
+        mainHandler.removeCallbacks(refreshAllRunnable);
+        mainHandler.postDelayed(refreshAllRunnable, delayMs);
+    }
+
+    private void schedulePipCheck(long delayMs) {
+        mainHandler.removeCallbacks(evaluatePipRunnable);
+        mainHandler.postDelayed(evaluatePipRunnable, delayMs);
+    }
+
+    private void registerMediaSessionWatcher() {
         try {
-            PackageManager pm = getPackageManager();
-            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-            return pm.getApplicationLabel(ai).toString();
-        } catch (Exception e) {
-            return pkg;
+            mediaSessionManager = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
+            if (mediaSessionManager == null) return;
+            ComponentName cn = new ComponentName(this, IosNotificationService.class);
+            if (!sessionListenerRegistered) {
+                mediaSessionManager.addOnActiveSessionsChangedListener(sessionsListener, cn, mainHandler);
+                sessionListenerRegistered = true;
+            }
+            bindControllerCallbacks(mediaSessionManager.getActiveSessions(cn));
+        } catch (SecurityException ignored) {
+        } catch (Exception ignored) {
         }
     }
 
+    private void unregisterMediaSessionWatcher() {
+        unbindControllerCallbacks();
+        if (mediaSessionManager != null && sessionListenerRegistered) {
+            try {
+                mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsListener);
+            } catch (Exception ignored) {
+            }
+            sessionListenerRegistered = false;
+        }
+    }
+
+    private void bindControllerCallbacks(List<MediaController> controllers) {
+        unbindControllerCallbacks();
+        if (controllers == null) return;
+        for (MediaController mc : controllers) {
+            if (mc == null) continue;
+            try {
+                mc.registerCallback(controllerCallback, mainHandler);
+                watchedControllers.add(mc);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void unbindControllerCallbacks() {
+        for (MediaController mc : watchedControllers) {
+            try {
+                mc.unregisterCallback(controllerCallback);
+            } catch (Exception ignored) {
+            }
+        }
+        watchedControllers.clear();
+    }
+
+    private String resolveAppName(String pkg) {
+        return VideoPlaybackDetector.resolveAppName(this, pkg);
+    }
+
     private void refreshAll() {
+        if (listener == null) return;
         try {
             StatusBarNotification[] list = getActiveNotifications();
             activeItems.clear();

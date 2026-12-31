@@ -1,7 +1,9 @@
 package id.pribadi.iphone15launcher;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
@@ -32,10 +34,14 @@ import android.widget.Toast;
 public class AccessibilityHubActivity extends Activity
         implements FakeGpsManager.StatusListener, GitHubAutoUpdater.Listener {
 
+    private static final int REQ_POST_NOTIFICATIONS = 301;
+
     private AudioManager audioManager;
     private TextView accStatusBadge;
     private TextView accActionBtn;
     private TextView volValueTv;
+    private TextView pipSuggestStatusTv;
+    private TextView pipSuggestToggleBtn;
     private TextView gpsStatusTv;
     private TextView gpsToggleBtn;
     private TextView wifiStatusTv;
@@ -261,16 +267,33 @@ public class AccessibilityHubActivity extends Activity
         pipCard.addView(pipTitle);
 
         TextView pipDesc = OsBoxAppFactory.makeMuted(this,
-                "Mendeteksi pemutaran video otomatis & membuka jendela mini melayang di atas aplikasi.");
+                "Deteksi otomatis semua situs web & aplikasi video. Tanpa salin link atau menu bagikan — cukup 1 ketuk dari notifikasi.");
         LinearLayout.LayoutParams pdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pdLp.topMargin = dp(4);
-        pdLp.bottomMargin = dp(10);
+        pdLp.bottomMargin = dp(6);
         pipCard.addView(pipDesc, pdLp);
+
+        pipSuggestStatusTv = OsBoxAppFactory.makeMuted(this, "Memeriksa status deteksi...");
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        psLp.bottomMargin = dp(10);
+        pipCard.addView(pipSuggestStatusTv, psLp);
+
+        TextView realPipBtn = makeButton("PiP Otomatis Sekarang", 0xFF15803D, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SmartAutoPipEngine.launch(AccessibilityHubActivity.this, "", "", false);
+            }
+        });
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        rpLp.bottomMargin = dp(8);
+        pipCard.addView(realPipBtn, rpLp);
 
         LinearLayout pipRow = new LinearLayout(this);
         pipRow.setOrientation(LinearLayout.HORIZONTAL);
-        pipRow.addView(makeButton("Tampilkan Mini PiP", 0xFF1E40AF, new View.OnClickListener() {
+        pipRow.addView(makeButton("Kontrol Melayang", 0xFF1E40AF, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!QuickAssistAccessibilityService.triggerAutoPipIfRunning()) {
@@ -289,6 +312,36 @@ public class AccessibilityHubActivity extends Activity
             }
         }), halfLp(false));
         pipCard.addView(pipRow);
+
+        pipSuggestToggleBtn = makeButton("Saran Otomatis: ON", 0xFF16A34A, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !AutoPipSuggestionNotifier.isEnabled(AccessibilityHubActivity.this);
+                AutoPipSuggestionNotifier.setEnabled(AccessibilityHubActivity.this, next);
+                if (next) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(
+                                new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                                REQ_POST_NOTIFICATIONS);
+                    } else if (!VideoPlaybackDetector.hasNotificationAccess(AccessibilityHubActivity.this)) {
+                        Toast.makeText(AccessibilityHubActivity.this,
+                                "Aktifkan Akses Notifikasi agar video di semua situs terdeteksi otomatis.",
+                                Toast.LENGTH_LONG).show();
+                        OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
+                                new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                    } else {
+                        IosNotificationService.requestPipReevaluation();
+                    }
+                }
+                refreshStatus();
+            }
+        });
+        LinearLayout.LayoutParams pstLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        pstLp.topMargin = dp(8);
+        pipCard.addView(pipSuggestToggleBtn, pstLp);
         content.addView(pipCard, cardLp());
 
         // Card 5: Fake GPS
@@ -541,6 +594,30 @@ public class AccessibilityHubActivity extends Activity
             }
         }
 
+        boolean pipSuggestOn = AutoPipSuggestionNotifier.isEnabled(this);
+        boolean notifAccess = VideoPlaybackDetector.hasNotificationAccess(this);
+        boolean canPost = AutoPipSuggestionNotifier.canPostNotifications(this);
+        int mutedCount = AutoPipSuggestionNotifier.getMutedPackageCount(this);
+        if (pipSuggestStatusTv != null) {
+            if (!pipSuggestOn) {
+                pipSuggestStatusTv.setText("Notifikasi saran otomatis: NONAKTIF");
+            } else if (!notifAccess) {
+                pipSuggestStatusTv.setText("Perlu Akses Notifikasi (ketuk Status & Izin PiP) agar video semua situs terdeteksi.");
+            } else if (!canPost) {
+                pipSuggestStatusTv.setText("Izin notifikasi aplikasi belum aktif — ketuk tombol Saran Otomatis untuk mengizinkan.");
+            } else {
+                String extra = mutedCount > 0 ? " · " + mutedCount + " app diabaikan" : "";
+                pipSuggestStatusTv.setText("Aktif untuk semua situs web & aplikasi video" + extra + ".");
+            }
+        }
+        if (pipSuggestToggleBtn != null) {
+            pipSuggestToggleBtn.setText(pipSuggestOn
+                    ? "Saran Otomatis Semua Situs: ON"
+                    : "Saran Otomatis Semua Situs: OFF");
+            pipSuggestToggleBtn.setBackground(OsBoxModels.roundRect(
+                    this, pipSuggestOn ? 0xFF16A34A : 0xFF475569, 14, 0x26FFFFFF, 1));
+        }
+
         boolean gpsOn = FakeGpsManager.isEnabled(this);
         if (gpsStatusTv != null) {
             gpsStatusTv.setText(gpsOn
@@ -554,6 +631,24 @@ public class AccessibilityHubActivity extends Activity
         }
 
         refreshUpdateUi(GitHubAutoUpdater.getSnapshot(this));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            boolean granted = grantResults != null
+                    && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                IosNotificationService.requestPipReevaluation();
+            } else {
+                Toast.makeText(this,
+                        "Izin notifikasi diperlukan agar saran Mini PiP muncul otomatis.",
+                        Toast.LENGTH_SHORT).show();
+            }
+            refreshStatus();
+        }
     }
 
     private void refreshUpdateUi(GitHubAutoUpdater.Snapshot snap) {

@@ -104,6 +104,85 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         return false;
     }
 
+    public static boolean showPipOverlayIfRunning() {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null && svc.floatingPipOverlay != null) {
+            svc.collapseMenu();
+            svc.floatingPipOverlay.show();
+            AutoPipSuggestionNotifier.cancel(svc);
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean isPipOverlayShowing() {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        return svc != null && svc.floatingPipOverlay != null && svc.floatingPipOverlay.isShowing();
+    }
+
+    public static boolean triggerSplitScreenIfRunning() {
+        QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null) {
+            svc.collapseMenu();
+            return svc.performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN);
+        }
+        return false;
+    }
+
+    public static boolean triggerNativePipSmart(final String targetPkg) {
+        final QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc == null) return false;
+        try {
+            svc.collapseMenu();
+            if (svc.floatingPipOverlay != null && svc.floatingPipOverlay.isShowing()) {
+                svc.floatingPipOverlay.hide();
+            }
+            AutoPipSuggestionNotifier.cancel(svc);
+
+            boolean targetAlreadyFront = !TextUtils.isEmpty(targetPkg)
+                    && targetPkg.equals(svc.foregroundPackage);
+            if (!targetAlreadyFront && !TextUtils.isEmpty(targetPkg)) {
+                Intent launch = svc.getPackageManager().getLaunchIntentForPackage(targetPkg);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    svc.startActivity(launch);
+                    svc.mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            svc.fireHomeForNativePip(targetPkg);
+                        }
+                    }, 480L);
+                    return true;
+                }
+            }
+            return svc.fireHomeForNativePip(targetPkg);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean fireHomeForNativePip(final String targetPkg) {
+        final String beforePkg = foregroundPackage;
+        boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
+        if (!ok) return false;
+        final String appLabel = VideoPlaybackDetector.resolveAppName(this, targetPkg);
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                // If user landed on home screen or stayed unchanged while video isn't in native PiP
+                if (!TextUtils.isEmpty(beforePkg) && beforePkg.equals(getPackageName())) {
+                    return;
+                }
+                if (VideoPlaybackDetector.isBrowserPackage(QuickAssistAccessibilityService.this, targetPkg)) {
+                    Toast.makeText(QuickAssistAccessibilityService.this,
+                            "Jika video " + appLabel + " belum mengecil, putar layar penuh dulu lalu ketuk PiP Otomatis — atau pakai Layar Belah.",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        }, 900L);
+        return true;
+    }
+
     public static boolean showFloatingOsBoxIfRunning(String appId) {
         QuickAssistAccessibilityService svc = instanceRef.get();
         if (svc != null && svc.floatingOsBoxOverlay != null) {
@@ -968,33 +1047,38 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            return;
-        }
-        CharSequence pkgCs = event.getPackageName();
-        if (pkgCs == null) return;
-        String pkg = pkgCs.toString();
-        if (TextUtils.isEmpty(pkg)
-                || pkg.equals("com.android.systemui")
-                || pkg.contains("inputmethod")
-                || pkg.contains("keyboard")) {
-            return;
-        }
-        if (pkg.equals(getPackageName())) {
-            if (floatingPipOverlay != null) {
-                floatingPipOverlay.notifyLauncherEntered();
+        try {
+            if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                return;
             }
-            return;
-        }
-        foregroundPackage = pkg;
-        if (floatingOsBoxOverlay != null) {
-            floatingOsBoxOverlay.releaseInputFocusIfNeeded();
-        }
-        if (menuExpanded) {
-            refreshMenuState();
-        }
-        if (floatingPipOverlay != null && floatingPipOverlay.isShowing()) {
-            floatingPipOverlay.refresh();
+            CharSequence pkgCs = event.getPackageName();
+            if (pkgCs == null) return;
+            String pkg = pkgCs.toString();
+            if (TextUtils.isEmpty(pkg)
+                    || pkg.equals("com.android.systemui")
+                    || pkg.contains("inputmethod")
+                    || pkg.contains("keyboard")) {
+                return;
+            }
+            if (pkg.equals(getPackageName())) {
+                if (floatingPipOverlay != null) {
+                    floatingPipOverlay.notifyLauncherEntered();
+                }
+                return;
+            }
+            foregroundPackage = pkg;
+            if (floatingOsBoxOverlay != null) {
+                floatingOsBoxOverlay.releaseInputFocusIfNeeded();
+            }
+            if (menuExpanded) {
+                refreshMenuState();
+            }
+            if (floatingPipOverlay != null && floatingPipOverlay.isShowing()) {
+                floatingPipOverlay.refresh();
+            } else if (AutoPipSuggestionNotifier.isEnabled(this)) {
+                IosNotificationService.requestPipReevaluation();
+            }
+        } catch (Exception ignored) {
         }
     }
 
