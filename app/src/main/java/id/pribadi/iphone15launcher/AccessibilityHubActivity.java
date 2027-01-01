@@ -75,6 +75,7 @@ public class AccessibilityHubActivity extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppCheckHelper.configureAppCheck(this, getIntent());
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         if (GitHubAutoUpdater.isAutoUpdateEnabled(this)) {
             UpdateCheckJobService.schedule(this);
@@ -364,6 +365,24 @@ public class AccessibilityHubActivity extends Activity
         }), halfLp(false));
         netCard.addView(osRow2, os2Lp);
         content.addView(netCard, cardLp());
+
+        // Card 2b: Gemini AI Assistant (Firebase AI Logic)
+        LinearLayout aiCard = makeCard();
+        aiCard.addView(makeHubTitle("Asisten Gemini AI"));
+        TextView aiDesc = makeHubMuted(
+                "Tanya jawab streaming, ringkasan, dan bantuan cepat lewat Firebase AI Logic (tanpa perlu API key). Bisa juga dipakai di Terminal dengan perintah 'ai <pertanyaan>'.");
+        LinearLayout.LayoutParams aiDescLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiDescLp.topMargin = dp(4);
+        aiDescLp.bottomMargin = dp(10);
+        aiCard.addView(aiDesc, aiDescLp);
+        aiCard.addView(makeButton("Buka Asisten Gemini AI", IOS_INDIGO, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOsBoxWindow(OsBoxModels.APP_AI);
+            }
+        }));
+        content.addView(aiCard, cardLp());
 
         // Card 3: Volume Control
         LinearLayout volCard = makeCard();

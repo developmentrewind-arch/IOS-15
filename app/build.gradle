@@ -1,10 +1,11 @@
 plugins {
     id 'com.android.application'
+    id 'com.google.gms.google-services'
 }
 
 android {
     namespace 'id.pribadi.iphone15launcher'
-    compileSdk 33
+    compileSdk 36
 
     defaultConfig {
         applicationId "id.pribadi.iphone15launcher"
@@ -31,4 +32,22 @@ android {
             minifyEnabled false
         }
     }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:35.3.0')
+    implementation 'com.google.firebase:firebase-ai'
+    implementation 'com.google.firebase:firebase-appcheck-recaptcha'
+    implementation 'com.google.firebase:firebase-appcheck-debug'
+    implementation 'com.google.guava:guava:33.3.1-android'
+    implementation 'org.reactivestreams:reactive-streams:1.0.4'
 }

@@ -64,6 +64,8 @@ final class OsBoxAppFactory {
             return buildFiles(act, host);
         } else if (OsBoxModels.APP_SETTINGS.equals(appId)) {
             return buildSettings(act, host);
+        } else if (OsBoxModels.APP_AI.equals(appId)) {
+            return OsBoxAiAssistantView.build(act, win);
         } else {
             return OsBoxAppsExtra.buildContent(act, host, win, appId);
         }
@@ -572,6 +574,7 @@ final class OsBoxAppFactory {
             res = gw.getHelpSection() + "\n\n"
                     + "--- Perintah Sistem & Ruang Virtual OS Box ---\n"
                     + "  apps [cari]         - daftar aplikasi Android & dock virtual\n"
+                    + "  ai <pertanyaan>     - tanya Gemini AI langsung di terminal\n"
                     + "  open <nama/paket>   - buka modul OS Box atau app terpisah\n"
                     + "  pin <nama/paket>    - sematkan app ke Dock Virtual\n"
                     + "  unpin <nama/paket>  - lepas app dari Dock Virtual\n"
@@ -677,6 +680,27 @@ final class OsBoxAppFactory {
                 OsBoxVirtualWorkspace.unpinApp(act, target);
                 res = "Mencoba melepas paket: " + target;
             }
+        } else if (lower.startsWith("ai ")) {
+            String prompt = cmd.substring(3).trim();
+            output.append("[Gemini] Memproses...\n");
+            GeminiAiClient.generateSingleTurn(prompt, new GeminiAiClient.StreamCallback() {
+                @Override public void onChunk(String accumulatedText) {}
+                @Override
+                public void onSuccess(String fullText) {
+                    output.append("[Gemini] " + fullText + "\n\nosbox@gw:~$ ");
+                    scroll.post(new Runnable() {
+                        @Override public void run() { scroll.fullScroll(View.FOCUS_DOWN); }
+                    });
+                }
+                @Override
+                public void onError(String message) {
+                    output.append("[Gemini Error] " + message + "\n\nosbox@gw:~$ ");
+                    scroll.post(new Runnable() {
+                        @Override public void run() { scroll.fullScroll(View.FOCUS_DOWN); }
+                    });
+                }
+            });
+            return;
         } else if (lower.startsWith("web ")) {
             String url = cmd.substring(4).trim();
             if (OsBoxVirtualWorkspace.openWebContainer(act, host, "", url, output)) {
@@ -728,6 +752,7 @@ final class OsBoxAppFactory {
         if (q.contains("jam") || q.contains("clock") || q.contains("time")) return OsBoxModels.APP_CLOCK;
         if (q.contains("set") || q.contains("atur")) return OsBoxModels.APP_SETTINGS;
         if (q.contains("app")) return OsBoxModels.APP_ANDROID_APPS;
+        if (q.contains("ai") || q.contains("gemini") || q.contains("asisten")) return OsBoxModels.APP_AI;
         if (q.contains("hub") || q.contains("box")) return OsBoxModels.APP_OS_HUB;
         return null;
     }

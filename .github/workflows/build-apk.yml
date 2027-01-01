@@ -24,8 +24,8 @@ jobs:
           if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
             yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-            if [ ! -d "$SDK_ROOT/platforms/android-33" ]; then
-              "$SDKM" "platforms;android-33"
+            if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+              "$SDKM" "platforms;android-36"
             fi
           fi
 
@@ -35,6 +35,7 @@ jobs:
             if [ -f "debug.keystore.base64" ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else
+              echo "::warning::debug.keystore.base64 tidak ditemukan! Key baru akan membuat tanda tangan berbeda (STATUS_FAILURE_CONFLICT saat update)."
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -46,10 +47,11 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.5'
+          gradle-version: '9.3.1'
 
       - name: Kompilasi & Verifikasi APK
         run: |

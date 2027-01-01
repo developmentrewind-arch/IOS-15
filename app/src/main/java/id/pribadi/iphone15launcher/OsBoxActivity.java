@@ -131,6 +131,7 @@ public class OsBoxActivity extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppCheckHelper.configureAppCheck(this, getIntent());
 
         prefs = getSharedPreferences(OsBoxModels.PREFS_NAME, MODE_PRIVATE);
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);

@@ -36,6 +36,7 @@ final class OsBoxModels {
     static final String APP_CLOCK = "clock";
     static final String APP_NETWORK = "network";
     static final String APP_GPS = "gps";
+    static final String APP_AI = "gemini_ai";
 
     static final class DesktopApp {
         final String id;
@@ -117,6 +118,8 @@ final class OsBoxModels {
                 0xFF4F46E5, 0xFF818CF8, false));
         APPS.add(new DesktopApp(APP_ANDROID_APPS, "Ruang Virtual", "App & Web Container", "Sistem",
                 0xFF7C3AED, 0xFFC084FC, true));
+        APPS.add(new DesktopApp(APP_AI, "Asisten AI", "Tanya Gemini Live", "AI",
+                0xFF4F46E5, 0xFF06B6D4, true));
         APPS.add(new DesktopApp(APP_SETTINGS, "Pengaturan", "Tema & Kontrol OS", "Sistem",
                 0xFF475569, 0xFF64748B, false));
     }
