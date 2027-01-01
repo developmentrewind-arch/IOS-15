@@ -201,6 +201,10 @@ public final class GeminiAiClient {
 
         Publisher<GenerateContentResponse> publisher;
         try {
+            if (com.google.firebase.FirebaseApp.getApps(
+                    com.google.firebase.FirebaseApp.getInstance().getApplicationContext()).isEmpty()) {
+                throw new IllegalStateException("Firebase belum terkonfigurasi.");
+            }
             GenerativeModelFutures model = isFallback ? getFallbackModel() : getPrimaryModel();
             Content userContent = new Content.Builder()
                     .setRole("user")
@@ -212,6 +216,17 @@ public final class GeminiAiClient {
                 ChatFutures chat = model.startChat(history);
                 publisher = chat.sendMessageStream(userContent);
             }
+        } catch (IllegalStateException ise) {
+            Log.w(TAG, "Firebase AI Logic unavailable on this build", ise);
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!handle.isCancelled()) {
+                        callback.onError("Fitur Gemini AI belum aktif di build ini karena google-services.json belum tersedia.");
+                    }
+                }
+            });
+            return;
         } catch (Exception e) {
             Log.e(TAG, "Failed to initialize Gemini request on " + modelLabel, e);
             if (!isFallback && isTransientFailure(e) && !handle.isCancelled()) {

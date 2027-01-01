@@ -31,7 +31,11 @@ public final class AppCheckHelper {
         if (configured || context == null) return;
         try {
             if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context);
+                FirebaseApp initialized = FirebaseApp.initializeApp(context);
+                if (initialized == null && FirebaseApp.getApps(context).isEmpty()) {
+                    Log.w(TAG, "Firebase belum dikonfigurasi pada build ini (google-services.json tidak ditemukan).");
+                    return;
+                }
             }
 
             if (BuildConfig.DEBUG) {
