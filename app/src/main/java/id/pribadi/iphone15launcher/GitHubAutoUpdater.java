@@ -7,6 +7,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -63,6 +65,8 @@ final class GitHubAutoUpdater {
     private static final String KEY_READY_APK_PATH = "upd_ready_apk_path";
     private static final String KEY_READY_APK_TAG = "upd_ready_apk_tag";
     private static final String KEY_LAST_STATUS = "upd_last_status";
+    private static final String KEY_SIG_STATUS = "upd_sig_status";
+    private static final String KEY_REMOTE_SHA1 = "upd_remote_sha1";
 
     private static final long AUTO_CHECK_THROTTLE_MS = 30L * 60L * 1000L; // 30 minutes
     private static final int CONNECT_TIMEOUT_MS = 10000;
@@ -80,6 +84,12 @@ final class GitHubAutoUpdater {
         INSTALLING,
         NEEDS_PERMISSION,
         ERROR
+    }
+
+    enum SignatureStatus {
+        UNKNOWN,
+        MATCH,
+        MISMATCH
     }
 
     static final class ReleaseInfo {
@@ -110,15 +120,22 @@ final class GitHubAutoUpdater {
         final String latestTag;
         final String latestNotes;
         final boolean hasReadyApk;
+        final SignatureStatus signatureStatus;
+        final String installedSha1;
+        final String remoteApkSha1;
 
         Snapshot(State state, String statusMessage, int progressPct,
-                 String latestTag, String latestNotes, boolean hasReadyApk) {
+                 String latestTag, String latestNotes, boolean hasReadyApk,
+                 SignatureStatus signatureStatus, String installedSha1, String remoteApkSha1) {
             this.state = state;
             this.statusMessage = statusMessage;
             this.progressPct = progressPct;
             this.latestTag = latestTag;
             this.latestNotes = latestNotes;
             this.hasReadyApk = hasReadyApk;
+            this.signatureStatus = signatureStatus;
+            this.installedSha1 = installedSha1;
+            this.remoteApkSha1 = remoteApkSha1;
         }
     }
 
@@ -265,7 +282,175 @@ final class GitHubAutoUpdater {
                 msg = TextUtils.isEmpty(saved) ? "Siap mengecek release terbaru dari GitHub." : saved;
             }
         }
-        return new Snapshot(st, msg, currentProgress, latestTag, latestNotes, hasReady);
+        SignatureStatus sigStatus = parseSignatureStatus(sp.getString(KEY_SIG_STATUS, ""));
+        String installedSha1 = getInstalledSigningSha1(ctx);
+        String remoteSha1 = sp.getString(KEY_REMOTE_SHA1, "");
+        return new Snapshot(st, msg, currentProgress, latestTag, latestNotes, hasReady,
+                sigStatus, installedSha1, remoteSha1);
+    }
+
+    private static SignatureStatus parseSignatureStatus(String raw) {
+        if ("MATCH".equals(raw)) return SignatureStatus.MATCH;
+        if ("MISMATCH".equals(raw)) return SignatureStatus.MISMATCH;
+        return SignatureStatus.UNKNOWN;
+    }
+
+    static String getInstalledSigningSha1(Context ctx) {
+        try {
+            PackageInfo pi = getInstalledSigningPackageInfo(ctx);
+            return extractPrimarySha1(pi);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    static String getArchiveSigningSha1(Context ctx, String apkPath) {
+        if (TextUtils.isEmpty(apkPath)) return "";
+        try {
+            PackageInfo pi = getArchiveSigningPackageInfo(ctx, apkPath);
+            return extractPrimarySha1(pi);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    static SignatureStatus verifyApkSignature(Context ctx, File apkFile) {
+        if (ctx == null || apkFile == null || !apkFile.isFile()) {
+            return SignatureStatus.UNKNOWN;
+        }
+        try {
+            PackageInfo installed = getInstalledSigningPackageInfo(ctx);
+            PackageInfo archive = getArchiveSigningPackageInfo(ctx, apkFile.getAbsolutePath());
+            String installedSha1 = extractPrimarySha1(installed);
+            String remoteSha1 = extractPrimarySha1(archive);
+            if (TextUtils.isEmpty(installedSha1) || TextUtils.isEmpty(remoteSha1)) {
+                saveSignatureDiagnostics(ctx, SignatureStatus.UNKNOWN, remoteSha1);
+                return SignatureStatus.UNKNOWN;
+            }
+            boolean match = hasMatchingSigner(installed, archive);
+            SignatureStatus result = match ? SignatureStatus.MATCH : SignatureStatus.MISMATCH;
+            saveSignatureDiagnostics(ctx, result, remoteSha1);
+            return result;
+        } catch (Exception ignored) {
+            return SignatureStatus.UNKNOWN;
+        }
+    }
+
+    static String getDiagnosticSummary(Context ctx) {
+        SharedPreferences sp = prefs(ctx);
+        String ver = "v" + getInstalledVersionName(ctx) + " (Build " + getInstalledVersionCode(ctx) + ")";
+        String installed = getInstalledSigningSha1(ctx);
+        String remote = sp.getString(KEY_REMOTE_SHA1, "");
+        String tag = sp.getString(KEY_LATEST_TAG, "");
+        StringBuilder sb = new StringBuilder();
+        sb.append("Paket: ").append(ctx.getPackageName()).append('\n');
+        sb.append("Terpasang: ").append(ver).append('\n');
+        sb.append("SHA-1 Terpasang: ").append(TextUtils.isEmpty(installed) ? "-" : installed);
+        if (!TextUtils.isEmpty(remote)) {
+            sb.append('\n');
+            sb.append("SHA-1 Rilis");
+            if (!TextUtils.isEmpty(tag)) sb.append(" (").append(tag).append(")");
+            sb.append(": ").append(remote);
+        }
+        return sb.toString();
+    }
+
+    private static void saveSignatureDiagnostics(Context ctx, SignatureStatus status, String remoteSha1) {
+        prefs(ctx).edit()
+                .putString(KEY_SIG_STATUS, status.name())
+                .putString(KEY_REMOTE_SHA1, remoteSha1 == null ? "" : remoteSha1)
+                .apply();
+    }
+
+    private static void clearSignatureDiagnostics(Context ctx) {
+        prefs(ctx).edit()
+                .remove(KEY_SIG_STATUS)
+                .remove(KEY_REMOTE_SHA1)
+                .apply();
+    }
+
+    private static PackageInfo getInstalledSigningPackageInfo(Context ctx)
+            throws PackageManager.NameNotFoundException {
+        PackageManager pm = ctx.getPackageManager();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return pm.getPackageInfo(ctx.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+        }
+        return getLegacyInstalledSigningInfo(pm, ctx.getPackageName());
+    }
+
+    @SuppressWarnings("deprecation")
+    private static PackageInfo getLegacyInstalledSigningInfo(PackageManager pm, String pkg)
+            throws PackageManager.NameNotFoundException {
+        return pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
+    }
+
+    private static PackageInfo getArchiveSigningPackageInfo(Context ctx, String apkPath) {
+        PackageManager pm = ctx.getPackageManager();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES);
+        }
+        return getLegacyArchiveSigningInfo(pm, apkPath);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static PackageInfo getLegacyArchiveSigningInfo(PackageManager pm, String apkPath) {
+        return pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES);
+    }
+
+    private static Signature[] getSigningCertificatesCompat(PackageInfo pi) {
+        if (pi == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            SigningInfo si = pi.signingInfo;
+            if (si == null) return null;
+            return si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+        }
+        return getLegacySignatures(pi);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Signature[] getLegacySignatures(PackageInfo pi) {
+        return pi.signatures;
+    }
+
+    private static boolean hasMatchingSigner(PackageInfo installed, PackageInfo archive) {
+        Signature[] instSigs = getSigningCertificatesCompat(installed);
+        Signature[] archSigs = getSigningCertificatesCompat(archive);
+        if (instSigs == null || instSigs.length == 0 || archSigs == null || archSigs.length == 0) {
+            return false;
+        }
+        for (Signature a : archSigs) {
+            if (a == null) continue;
+            String aSha = computeSha1Colon(a.toByteArray());
+            if (TextUtils.isEmpty(aSha)) continue;
+            for (Signature i : instSigs) {
+                if (i == null) continue;
+                if (aSha.equalsIgnoreCase(computeSha1Colon(i.toByteArray()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String extractPrimarySha1(PackageInfo pi) {
+        Signature[] sigs = getSigningCertificatesCompat(pi);
+        if (sigs == null || sigs.length == 0 || sigs[0] == null) return "";
+        return computeSha1Colon(sigs[0].toByteArray());
+    }
+
+    private static String computeSha1Colon(byte[] certBytes) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-1");
+            byte[] digest = md.digest(certBytes);
+            StringBuilder sb = new StringBuilder(digest.length * 3);
+            for (int i = 0; i < digest.length; i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format(Locale.US, "%02X", digest[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static void emit(final Context ctx, State state, String message, int progressPct) {
@@ -335,6 +520,7 @@ final class GitHubAutoUpdater {
 
                     if (!isRemoteTagNewer(appCtx, info.tagName)) {
                         clearCachedApk(appCtx);
+                        clearSignatureDiagnostics(appCtx);
                         prefs(appCtx).edit()
                                 .putString(KEY_LATEST_TAG, info.tagName)
                                 .putString(KEY_LATEST_TITLE, info.title)
@@ -431,6 +617,7 @@ final class GitHubAutoUpdater {
         Context appCtx = ctx.getApplicationContext();
         if (success) {
             clearCachedApk(appCtx);
+            clearSignatureDiagnostics(appCtx);
             emit(appCtx, State.UP_TO_DATE, message, 100);
         } else {
             emit(appCtx, State.ERROR, message, 0);
@@ -592,6 +779,17 @@ final class GitHubAutoUpdater {
                 return null;
             }
 
+            SignatureStatus sigStatus = verifyApkSignature(ctx, tempFile);
+            if (sigStatus == SignatureStatus.MISMATCH) {
+                tempFile.delete();
+                clearCachedApk(ctx);
+                emit(ctx, State.ERROR,
+                        "Tanda tangan APK " + info.tagName + " tidak cocok dengan versi terpasang. "
+                                + "Android memblokir update langsung tanpa kunci asli yang sama.",
+                        0);
+                return null;
+            }
+
             if (targetFile.exists()) targetFile.delete();
             if (!tempFile.renameTo(targetFile)) {
                 tempFile.delete();
@@ -621,6 +819,16 @@ final class GitHubAutoUpdater {
         }
         if (apkFile == null || !apkFile.isFile()) {
             emit(ctx, State.ERROR, "File update tidak ditemukan. Coba unduh ulang.", 0);
+            return;
+        }
+
+        SignatureStatus sigStatus = verifyApkSignature(ctx, apkFile);
+        if (sigStatus == SignatureStatus.MISMATCH) {
+            clearCachedApk(ctx);
+            emit(ctx, State.ERROR,
+                    "Tanda tangan APK " + tagName + " tidak cocok dengan versi terpasang. "
+                            + "Bandingkan SHA-1 di bawah sebelum memasang ulang.",
+                    0);
             return;
         }
 

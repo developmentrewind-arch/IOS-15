@@ -55,7 +55,7 @@ public class UpdateInstallReceiver extends BroadcastReceiver {
                 readable = "Pemasangan diblokir oleh sistem.";
                 break;
             case PackageInstaller.STATUS_FAILURE_CONFLICT:
-                readable = "Tanda tangan APK berbeda dengan versi lama. Hapus aplikasi lama sekali lalu pasang APK rilis terbaru agar update berikutnya otomatis cocok.";
+                readable = "Tanda tangan APK berbeda dengan versi terpasang. Bandingkan SHA-1 di bawah; simpan cadangan data dulu bila harus memasang ulang.";
                 break;
             case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
                 readable = "APK tidak kompatibel dengan perangkat ini.";

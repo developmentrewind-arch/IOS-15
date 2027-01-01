@@ -2,13 +2,17 @@ package id.pribadi.iphone15launcher;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -37,6 +41,8 @@ public class AccessibilityHubActivity extends Activity
         implements FakeGpsManager.StatusListener, GitHubAutoUpdater.Listener {
 
     private static final int REQ_POST_NOTIFICATIONS = 301;
+    private static final int REQ_BACKUP_EXPORT = 302;
+    private static final int REQ_BACKUP_IMPORT = 303;
 
     // Light iOS Grouped Palette
     private static final int BG_GROUPED = 0xFFF2F2F7;
@@ -71,6 +77,9 @@ public class AccessibilityHubActivity extends Activity
     private TextView updAutoToggleBtn;
     private TextView updWifiToggleBtn;
     private TextView updPrimaryBtn;
+    private LinearLayout updDiagBox;
+    private TextView updDiagTv;
+    private TextView updCopyShaBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -619,6 +628,68 @@ public class AccessibilityHubActivity extends Activity
         });
         updActionRow.addView(updPrimaryBtn, halfLp(false));
         updCard.addView(updActionRow);
+
+        // SHA-1 Signature Diagnostics Box
+        updDiagBox = new LinearLayout(this);
+        updDiagBox.setOrientation(LinearLayout.VERTICAL);
+        updDiagBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        updDiagBox.setBackground(OsBoxModels.roundRect(this, BG_GROUPED, 12, CARD_BORDER, 1));
+        LinearLayout.LayoutParams diagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        diagLp.topMargin = dp(10);
+
+        updDiagTv = new TextView(this);
+        updDiagTv.setTypeface(Typeface.MONOSPACE);
+        updDiagTv.setTextColor(TEXT_SECONDARY);
+        updDiagTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        updDiagTv.setLineSpacing(dp(2), 1.0f);
+        updDiagBox.addView(updDiagTv);
+
+        updCopyShaBtn = makeButton("Salin Info SHA-1", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyShaDiagnostics();
+            }
+        });
+        LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        csLp.topMargin = dp(8);
+        updDiagBox.addView(updCopyShaBtn, csLp);
+        updCard.addView(updDiagBox, diagLp);
+
+        // Zero-permission local JSON backup & restore
+        View backupDiv = new View(this);
+        backupDiv.setBackgroundColor(CARD_BORDER);
+        LinearLayout.LayoutParams bdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        bdLp.topMargin = dp(12);
+        bdLp.bottomMargin = dp(8);
+        updCard.addView(backupDiv, bdLp);
+
+        TextView backupHint = makeHubMuted(
+                "Cadangkan favorit Fake GPS, Ruang Virtual & pengaturan sebelum memasang ulang bila kunci tanda tangan berbeda.");
+        backupHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bhLp.bottomMargin = dp(8);
+        updCard.addView(backupHint, bhLp);
+
+        LinearLayout backupRow = new LinearLayout(this);
+        backupRow.setOrientation(LinearLayout.HORIZONTAL);
+        backupRow.addView(makeButton("Simpan Cadangan", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchBackupExport();
+            }
+        }), halfLp(true));
+        backupRow.addView(makeButton("Pulihkan Data", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                launchBackupImport();
+            }
+        }), halfLp(false));
+        updCard.addView(backupRow);
+
         content.addView(updCard, cardLp());
 
         scroll.addView(content);
@@ -802,6 +873,59 @@ public class AccessibilityHubActivity extends Activity
         }
     }
 
+    private void copyShaDiagnostics() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                String summary = GitHubAutoUpdater.getDiagnosticSummary(this);
+                cm.setPrimaryClip(ClipData.newPlainText("SHA-1 Info", summary));
+                Toast.makeText(this, "Info SHA-1 berhasil disalin.", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception ignored) {
+            Toast.makeText(this, "Gagal menyalin info SHA-1.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void launchBackupExport() {
+        try {
+            startActivityForResult(SettingsBackupHelper.createExportIntent(this), REQ_BACKUP_EXPORT);
+        } catch (Exception ignored) {
+            Toast.makeText(this, "Pemilih dokumen tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void launchBackupImport() {
+        try {
+            startActivityForResult(SettingsBackupHelper.createImportIntent(), REQ_BACKUP_IMPORT);
+        } catch (Exception ignored) {
+            Toast.makeText(this, "Pemilih dokumen tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        if (requestCode == REQ_BACKUP_EXPORT) {
+            try {
+                String msg = SettingsBackupHelper.exportToUri(this, uri);
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Gagal menyimpan cadangan: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_BACKUP_IMPORT) {
+            try {
+                String msg = SettingsBackupHelper.importFromUri(this, uri);
+                QuickAssistAccessibilityService.applyBubbleAppearanceIfRunning();
+                refreshStatus();
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Gagal memulihkan data: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
     private void refreshUpdateUi(GitHubAutoUpdater.Snapshot snap) {
         if (isFinishing() || isDestroyed() || updBadgeTv == null || updStatusTv == null) return;
 
@@ -919,6 +1043,31 @@ public class AccessibilityHubActivity extends Activity
                     this, primaryColor, 14,
                     primaryColor == BTN_SECONDARY_BG ? 0xFFD1D1D6 : 0,
                     primaryColor == BTN_SECONDARY_BG ? 1 : 0));
+        }
+
+        if (updDiagBox != null && updDiagTv != null) {
+            boolean mismatch = snap.signatureStatus == GitHubAutoUpdater.SignatureStatus.MISMATCH;
+            String instSha = TextUtils.isEmpty(snap.installedSha1) ? "-" : snap.installedSha1;
+            StringBuilder diag = new StringBuilder();
+            diag.append("SHA-1 Terpasang:\n").append(instSha);
+            if (!TextUtils.isEmpty(snap.remoteApkSha1)) {
+                diag.append("\n\nSHA-1 Rilis");
+                if (!TextUtils.isEmpty(snap.latestTag)) {
+                    diag.append(" (").append(snap.latestTag).append(")");
+                }
+                diag.append(":\n").append(snap.remoteApkSha1);
+            }
+            if (mismatch) {
+                diag.append("\n\nStatus: BERBEDA — update langsung diblokir oleh Android.");
+                updDiagBox.setBackground(OsBoxModels.roundRect(this, 0xFFFFF1F0, 12, IOS_RED, 1));
+                updDiagTv.setTextColor(0xFFB42318);
+                updBadgeTv.setText("BEDA KUNCI");
+                updBadgeTv.setBackground(OsBoxModels.roundRect(this, IOS_RED, 12, 0, 0));
+            } else {
+                updDiagBox.setBackground(OsBoxModels.roundRect(this, BG_GROUPED, 12, CARD_BORDER, 1));
+                updDiagTv.setTextColor(TEXT_SECONDARY);
+            }
+            updDiagTv.setText(diag.toString());
         }
     }
 
