@@ -19,26 +19,45 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Clean Accessibility-only control hub (not a HOME launcher).
- * Lets the user enable the floating Accessibility shortcut and quickly access
- * Volume, Auto-PiP, Fake GPS, and OS Box Wi-Fi & Network window.
+ * Clean light iOS-style Accessibility-only control hub (not a HOME launcher).
+ * Lets the user enable & customize the floating Accessibility shortcut and quickly access
+ * OS Box (Ruang Virtual Apps, Wi-Fi & Terminal), Volume, Auto-PiP, Fake GPS, and Auto-Update.
  */
 public class AccessibilityHubActivity extends Activity
         implements FakeGpsManager.StatusListener, GitHubAutoUpdater.Listener {
 
     private static final int REQ_POST_NOTIFICATIONS = 301;
 
+    // Light iOS Grouped Palette
+    private static final int BG_GROUPED = 0xFFF2F2F7;
+    private static final int CARD_WHITE = 0xFFFFFFFF;
+    private static final int CARD_BORDER = 0xFFE5E5EA;
+    private static final int TEXT_PRIMARY = 0xFF1C1C1E;
+    private static final int TEXT_SECONDARY = 0xFF6C6C70;
+    private static final int BTN_SECONDARY_BG = 0xFFE5E5EA;
+
+    private static final int IOS_BLUE = 0xFF007AFF;
+    private static final int IOS_GREEN = 0xFF34C759;
+    private static final int IOS_RED = 0xFFFF3B30;
+    private static final int IOS_ORANGE = 0xFFFF9500;
+    private static final int IOS_TEAL = 0xFF0D9488;
+    private static final int IOS_INDIGO = 0xFF5856D6;
+
     private AudioManager audioManager;
     private TextView accStatusBadge;
     private TextView accActionBtn;
+    private TextView bubbleSizeValTv;
+    private TextView bubbleAlphaValTv;
     private TextView volValueTv;
     private TextView pipSuggestStatusTv;
     private TextView pipSuggestToggleBtn;
@@ -73,11 +92,23 @@ public class AccessibilityHubActivity extends Activity
             window.setNavigationBarColor(Color.TRANSPARENT);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 window.setDecorFitsSystemWindows(false);
+                WindowInsetsController ctrl = window.getInsetsController();
+                if (ctrl != null) {
+                    ctrl.setSystemBarsAppearance(
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                }
             } else {
                 @SuppressWarnings("deprecation")
                 int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
                 window.getDecorView().setSystemUiVisibility(flags);
             }
         } catch (Exception ignored) {
@@ -88,10 +119,28 @@ public class AccessibilityHubActivity extends Activity
         return OsBoxModels.dp(this, val);
     }
 
+    private TextView makeHubTitle(String text) {
+        TextView tv = new TextView(this);
+        tv.setTypeface(OsBoxModels.fontBold());
+        tv.setText(text);
+        tv.setTextColor(TEXT_PRIMARY);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        return tv;
+    }
+
+    private TextView makeHubMuted(String text) {
+        TextView tv = new TextView(this);
+        tv.setTypeface(OsBoxModels.fontRegular());
+        tv.setText(text);
+        tv.setTextColor(TEXT_SECONDARY);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        return tv;
+    }
+
     private void buildUi() {
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setBackground(OsBoxModels.gradientRect(this, 0xFF070D1D, 0xFF0E1B36, 0));
+        outer.setBackgroundColor(BG_GROUPED);
         outer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
@@ -129,37 +178,30 @@ public class AccessibilityHubActivity extends Activity
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(18), dp(20), dp(18), dp(28));
+        content.setPadding(dp(16), dp(20), dp(16), dp(28));
 
         // Header
         TextView title = new TextView(this);
         title.setTypeface(OsBoxModels.fontBold());
         title.setText("Pintasan Aksesibilitas");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        title.setTextColor(TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
         content.addView(title);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setTypeface(OsBoxModels.fontRegular());
-        subtitle.setText("Tombol melayang untuk Volume, Mini PiP, Fake GPS, dan jendela OS Box Wi-Fi & Jaringan. Tidak menggantikan launcher bawaan HP.");
-        subtitle.setTextColor(0xB3FFFFFF);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        TextView subtitle = makeHubMuted(
+                "Kontrol ringan untuk OS Box (Ruang Virtual & Jaringan), Volume, Auto-PiP, dan Fake GPS. Tidak menggantikan launcher bawaan HP.");
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(4);
-        subLp.bottomMargin = dp(18);
+        subLp.bottomMargin = dp(16);
         content.addView(subtitle, subLp);
 
-        // Card 1: Accessibility Service Status
-        LinearLayout accCard = makeCard(0xFF132240, 0x4438BDF8);
+        // Card 1: Accessibility Service Status & Floating Bubble Appearance
+        LinearLayout accCard = makeCard();
         LinearLayout accTop = new LinearLayout(this);
         accTop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView accTitle = new TextView(this);
-        accTitle.setTypeface(OsBoxModels.fontBold());
-        accTitle.setText("Layanan Aksesibilitas");
-        accTitle.setTextColor(Color.WHITE);
-        accTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        accTop.addView(accTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        accTop.addView(makeHubTitle("Layanan Aksesibilitas"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         accStatusBadge = new TextView(this);
         accStatusBadge.setTypeface(OsBoxModels.fontBold());
@@ -168,15 +210,15 @@ public class AccessibilityHubActivity extends Activity
         accTop.addView(accStatusBadge);
         accCard.addView(accTop);
 
-        TextView accDesc = OsBoxAppFactory.makeMuted(this,
+        TextView accDesc = makeHubMuted(
                 "Aktifkan agar tombol melayang selalu tersedia di atas aplikasi lain.");
         LinearLayout.LayoutParams adLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        adLp.topMargin = dp(6);
+        adLp.topMargin = dp(4);
         adLp.bottomMargin = dp(12);
         accCard.addView(accDesc, adLp);
 
-        accActionBtn = makeButton("Aktifkan Aksesibilitas", 0xFF2563EB, new View.OnClickListener() {
+        accActionBtn = makeButton("Aktifkan Aksesibilitas", IOS_BLUE, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (QuickAssistAccessibilityService.isConnected()) {
@@ -188,18 +230,99 @@ public class AccessibilityHubActivity extends Activity
             }
         });
         accCard.addView(accActionBtn);
+
+        // Divider inside Card 1 for bubble customization
+        View div = new View(this);
+        div.setBackgroundColor(CARD_BORDER);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+        divLp.topMargin = dp(14);
+        divLp.bottomMargin = dp(10);
+        accCard.addView(div, divLp);
+
+        TextView customHdr = new TextView(this);
+        customHdr.setTypeface(OsBoxModels.fontBold());
+        customHdr.setText("Tampilan Tombol Melayang");
+        customHdr.setTextColor(TEXT_PRIMARY);
+        customHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        accCard.addView(customHdr);
+
+        // Bubble Size SeekBar
+        int initSize = QuickAssistAccessibilityService.getBubbleSizeDp(this);
+        LinearLayout sizeRow = new LinearLayout(this);
+        sizeRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(6);
+        sizeRow.addView(makeHubMuted("Ukuran tombol"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bubbleSizeValTv = new TextView(this);
+        bubbleSizeValTv.setTypeface(OsBoxModels.fontBold());
+        bubbleSizeValTv.setText(initSize + " dp");
+        bubbleSizeValTv.setTextColor(IOS_BLUE);
+        bubbleSizeValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sizeRow.addView(bubbleSizeValTv);
+        accCard.addView(sizeRow, srLp);
+
+        SeekBar sizeSeek = new SeekBar(this);
+        sizeSeek.setMax(QuickAssistAccessibilityService.MAX_BUBBLE_SIZE_DP
+                - QuickAssistAccessibilityService.MIN_BUBBLE_SIZE_DP);
+        sizeSeek.setProgress(initSize - QuickAssistAccessibilityService.MIN_BUBBLE_SIZE_DP);
+        sizeSeek.setMinimumHeight(dp(48));
+        sizeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int dpVal = QuickAssistAccessibilityService.MIN_BUBBLE_SIZE_DP + progress;
+                bubbleSizeValTv.setText(dpVal + " dp");
+                if (fromUser) {
+                    QuickAssistAccessibilityService.setBubbleSizeDp(AccessibilityHubActivity.this, dpVal);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        accCard.addView(sizeSeek);
+
+        // Bubble Opacity SeekBar
+        int initAlpha = QuickAssistAccessibilityService.getBubbleAlphaPct(this);
+        LinearLayout alphaRow = new LinearLayout(this);
+        alphaRow.setGravity(Gravity.CENTER_VERTICAL);
+        alphaRow.addView(makeHubMuted("Transparansi tombol"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bubbleAlphaValTv = new TextView(this);
+        bubbleAlphaValTv.setTypeface(OsBoxModels.fontBold());
+        bubbleAlphaValTv.setText(initAlpha + "%");
+        bubbleAlphaValTv.setTextColor(IOS_BLUE);
+        bubbleAlphaValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        alphaRow.addView(bubbleAlphaValTv);
+        accCard.addView(alphaRow);
+
+        SeekBar alphaSeek = new SeekBar(this);
+        alphaSeek.setMax(QuickAssistAccessibilityService.MAX_BUBBLE_ALPHA_PCT
+                - QuickAssistAccessibilityService.MIN_BUBBLE_ALPHA_PCT);
+        alphaSeek.setProgress(initAlpha - QuickAssistAccessibilityService.MIN_BUBBLE_ALPHA_PCT);
+        alphaSeek.setMinimumHeight(dp(48));
+        alphaSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int pct = QuickAssistAccessibilityService.MIN_BUBBLE_ALPHA_PCT + progress;
+                bubbleAlphaValTv.setText(pct + "%");
+                if (fromUser) {
+                    QuickAssistAccessibilityService.setBubbleAlphaPct(AccessibilityHubActivity.this, pct);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        accCard.addView(alphaSeek);
+
         content.addView(accCard, cardLp());
 
-        // Card 2: OS Box Wi-Fi & Network Window
-        LinearLayout netCard = makeCard(0xFF102A2E, 0x442DD4BF);
-        TextView netTitle = new TextView(this);
-        netTitle.setTypeface(OsBoxModels.fontBold());
-        netTitle.setText("Wi-Fi & Jaringan (Jendela OS Box)");
-        netTitle.setTextColor(Color.WHITE);
-        netTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        netCard.addView(netTitle);
+        // Card 2: OS Box Ruang Virtual, Wi-Fi & Terminal
+        LinearLayout netCard = makeCard();
+        netCard.addView(makeHubTitle("OS Box · Ruang Virtual & Jaringan"));
 
-        wifiStatusTv = OsBoxAppFactory.makeMuted(this, "Memeriksa koneksi...");
+        wifiStatusTv = makeHubMuted("Memeriksa koneksi...");
         LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         wsLp.topMargin = dp(4);
@@ -208,32 +331,47 @@ public class AccessibilityHubActivity extends Activity
 
         LinearLayout netRow = new LinearLayout(this);
         netRow.setOrientation(LinearLayout.HORIZONTAL);
-        netRow.addView(makeButton("Buka Wi-Fi OS Box", 0xFF0F766E, new View.OnClickListener() {
+        netRow.addView(makeButton("Ruang Virtual Apps", IOS_INDIGO, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOsBoxWindow(OsBoxModels.APP_ANDROID_APPS);
+            }
+        }), halfLp(true));
+        netRow.addView(makeButton("Wi-Fi & MiFi OS Box", IOS_TEAL, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openOsBoxWindow(OsBoxModels.APP_NETWORK);
             }
+        }), halfLp(false));
+        netCard.addView(netRow);
+
+        LinearLayout osRow2 = new LinearLayout(this);
+        osRow2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams os2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        os2Lp.topMargin = dp(8);
+        osRow2.addView(makeButton("Terminal Jaringan", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOsBoxWindow(OsBoxModels.APP_TERMINAL);
+            }
         }), halfLp(true));
-        netRow.addView(makeButton("Jendela OS Box", 0xFF1D4ED8, new View.OnClickListener() {
+        osRow2.addView(makeButton("Desktop OS Box", IOS_BLUE, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openOsBoxWindow(OsBoxModels.APP_OS_HUB);
             }
         }), halfLp(false));
-        netCard.addView(netRow);
+        netCard.addView(osRow2, os2Lp);
         content.addView(netCard, cardLp());
 
         // Card 3: Volume Control
-        LinearLayout volCard = makeCard(0xFF132036, 0x33FFFFFF);
+        LinearLayout volCard = makeCard();
         LinearLayout volTop = new LinearLayout(this);
         volTop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView volTitle = new TextView(this);
-        volTitle.setTypeface(OsBoxModels.fontBold());
-        volTitle.setText("Kontrol Volume Media");
-        volTitle.setTextColor(Color.WHITE);
-        volTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        volTop.addView(volTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        volValueTv = OsBoxAppFactory.makeMuted(this, "-");
+        volTop.addView(makeHubTitle("Kontrol Volume Media"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        volValueTv = makeHubMuted("-");
         volTop.addView(volValueTv);
         volCard.addView(volTop);
 
@@ -242,15 +380,15 @@ public class AccessibilityHubActivity extends Activity
         LinearLayout.LayoutParams vrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vrLp.topMargin = dp(10);
-        volRow.addView(makeButton("−", 0xFF334155, new View.OnClickListener() {
+        volRow.addView(makeButton("−", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
             @Override
             public void onClick(View v) { adjustVol(AudioManager.ADJUST_LOWER); }
         }), volBtnLp());
-        volRow.addView(makeButton("Senyap", 0xFF475569, new View.OnClickListener() {
+        volRow.addView(makeButton("Senyap", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
             @Override
             public void onClick(View v) { toggleMute(); }
         }), volBtnLp());
-        volRow.addView(makeButton("+", 0xFF334155, new View.OnClickListener() {
+        volRow.addView(makeButton("+", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
             @Override
             public void onClick(View v) { adjustVol(AudioManager.ADJUST_RAISE); }
         }), volBtnLp());
@@ -258,15 +396,10 @@ public class AccessibilityHubActivity extends Activity
         content.addView(volCard, cardLp());
 
         // Card 4: Mini Video PiP
-        LinearLayout pipCard = makeCard(0xFF171F3A, 0x443B82F6);
-        TextView pipTitle = new TextView(this);
-        pipTitle.setTypeface(OsBoxModels.fontBold());
-        pipTitle.setText("Mini Video (Auto-PiP Melayang)");
-        pipTitle.setTextColor(Color.WHITE);
-        pipTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        pipCard.addView(pipTitle);
+        LinearLayout pipCard = makeCard();
+        pipCard.addView(makeHubTitle("Mini Video (Auto-PiP Melayang)"));
 
-        TextView pipDesc = OsBoxAppFactory.makeMuted(this,
+        TextView pipDesc = makeHubMuted(
                 "Deteksi otomatis semua situs web & aplikasi video. Tanpa salin link atau menu bagikan — cukup 1 ketuk dari notifikasi.");
         LinearLayout.LayoutParams pdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -274,13 +407,13 @@ public class AccessibilityHubActivity extends Activity
         pdLp.bottomMargin = dp(6);
         pipCard.addView(pipDesc, pdLp);
 
-        pipSuggestStatusTv = OsBoxAppFactory.makeMuted(this, "Memeriksa status deteksi...");
+        pipSuggestStatusTv = makeHubMuted("Memeriksa status deteksi...");
         LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         psLp.bottomMargin = dp(10);
         pipCard.addView(pipSuggestStatusTv, psLp);
 
-        TextView realPipBtn = makeButton("PiP Otomatis Sekarang", 0xFF15803D, new View.OnClickListener() {
+        TextView realPipBtn = makeButton("PiP Otomatis Sekarang", IOS_GREEN, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 SmartAutoPipEngine.launch(AccessibilityHubActivity.this, "", "", false);
@@ -293,7 +426,7 @@ public class AccessibilityHubActivity extends Activity
 
         LinearLayout pipRow = new LinearLayout(this);
         pipRow.setOrientation(LinearLayout.HORIZONTAL);
-        pipRow.addView(makeButton("Kontrol Melayang", 0xFF1E40AF, new View.OnClickListener() {
+        pipRow.addView(makeButton("Kontrol Melayang", IOS_BLUE, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!QuickAssistAccessibilityService.triggerAutoPipIfRunning()) {
@@ -304,7 +437,7 @@ public class AccessibilityHubActivity extends Activity
                 }
             }
         }), halfLp(true));
-        pipRow.addView(makeButton("Status & Izin PiP", 0xFF334155, new View.OnClickListener() {
+        pipRow.addView(makeButton("Status & Izin PiP", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
@@ -313,7 +446,7 @@ public class AccessibilityHubActivity extends Activity
         }), halfLp(false));
         pipCard.addView(pipRow);
 
-        pipSuggestToggleBtn = makeButton("Saran Otomatis: ON", 0xFF16A34A, new View.OnClickListener() {
+        pipSuggestToggleBtn = makeButton("Saran Otomatis: ON", IOS_GREEN, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 boolean next = !AutoPipSuggestionNotifier.isEnabled(AccessibilityHubActivity.this);
@@ -345,15 +478,10 @@ public class AccessibilityHubActivity extends Activity
         content.addView(pipCard, cardLp());
 
         // Card 5: Fake GPS
-        LinearLayout gpsCard = makeCard(0xFF13261F, 0x4422C55E);
-        TextView gpsTitle = new TextView(this);
-        gpsTitle.setTypeface(OsBoxModels.fontBold());
-        gpsTitle.setText("Fake GPS");
-        gpsTitle.setTextColor(Color.WHITE);
-        gpsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        gpsCard.addView(gpsTitle);
+        LinearLayout gpsCard = makeCard();
+        gpsCard.addView(makeHubTitle("Fake GPS"));
 
-        gpsStatusTv = OsBoxAppFactory.makeMuted(this, "OFF");
+        gpsStatusTv = makeHubMuted("OFF");
         LinearLayout.LayoutParams gsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gsLp.topMargin = dp(4);
@@ -362,7 +490,7 @@ public class AccessibilityHubActivity extends Activity
 
         LinearLayout gpsRow = new LinearLayout(this);
         gpsRow.setOrientation(LinearLayout.HORIZONTAL);
-        gpsToggleBtn = makeButton("Aktifkan GPS", 0xFF15803D, new View.OnClickListener() {
+        gpsToggleBtn = makeButton("Aktifkan GPS", IOS_GREEN, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 FakeGpsManager.Result res = FakeGpsManager.toggle(AccessibilityHubActivity.this);
@@ -376,7 +504,7 @@ public class AccessibilityHubActivity extends Activity
             }
         });
         gpsRow.addView(gpsToggleBtn, halfLp(true));
-        gpsRow.addView(makeButton("Cari Lokasi", 0xFF334155, new View.OnClickListener() {
+        gpsRow.addView(makeButton("Favorit & Cari", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 OsBoxAppFactory.safeStart(AccessibilityHubActivity.this,
@@ -387,15 +515,11 @@ public class AccessibilityHubActivity extends Activity
         content.addView(gpsCard, cardLp());
 
         // Card 6: Auto-Update from GitHub Releases
-        LinearLayout updCard = makeCard(0xFF141E33, 0x4460A5FA);
+        LinearLayout updCard = makeCard();
         LinearLayout updTop = new LinearLayout(this);
         updTop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView updTitle = new TextView(this);
-        updTitle.setTypeface(OsBoxModels.fontBold());
-        updTitle.setText("Pembaruan Otomatis (GitHub)");
-        updTitle.setTextColor(Color.WHITE);
-        updTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        updTop.addView(updTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updTop.addView(makeHubTitle("Pembaruan Otomatis (GitHub)"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         updBadgeTv = new TextView(this);
         updBadgeTv.setTypeface(OsBoxModels.fontBold());
@@ -404,13 +528,13 @@ public class AccessibilityHubActivity extends Activity
         updTop.addView(updBadgeTv);
         updCard.addView(updTop);
 
-        updStatusTv = OsBoxAppFactory.makeMuted(this, "Memeriksa versi...");
+        updStatusTv = makeHubMuted("Memeriksa versi...");
         LinearLayout.LayoutParams usLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         usLp.topMargin = dp(6);
         updCard.addView(updStatusTv, usLp);
 
-        updNotesTv = OsBoxAppFactory.makeMuted(this, "");
+        updNotesTv = makeHubMuted("");
         updNotesTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         updNotesTv.setVisibility(View.GONE);
         LinearLayout.LayoutParams unLp = new LinearLayout.LayoutParams(
@@ -433,7 +557,7 @@ public class AccessibilityHubActivity extends Activity
         utrLp.topMargin = dp(10);
         utrLp.bottomMargin = dp(8);
 
-        updAutoToggleBtn = makeButton("Auto-Cek: ON", 0xFF1D4ED8, new View.OnClickListener() {
+        updAutoToggleBtn = makeButton("Auto-Cek: ON", IOS_BLUE, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 boolean next = !GitHubAutoUpdater.isAutoUpdateEnabled(AccessibilityHubActivity.this);
@@ -443,7 +567,7 @@ public class AccessibilityHubActivity extends Activity
         });
         updToggleRow.addView(updAutoToggleBtn, halfLp(true));
 
-        updWifiToggleBtn = makeButton("Wi-Fi Saja: ON", 0xFF0F766E, new View.OnClickListener() {
+        updWifiToggleBtn = makeButton("Wi-Fi Saja: ON", IOS_TEAL, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 boolean next = !GitHubAutoUpdater.isWifiOnly(AccessibilityHubActivity.this);
@@ -456,14 +580,14 @@ public class AccessibilityHubActivity extends Activity
 
         LinearLayout updActionRow = new LinearLayout(this);
         updActionRow.setOrientation(LinearLayout.HORIZONTAL);
-        updActionRow.addView(makeButton("Cek Update", 0xFF334155, new View.OnClickListener() {
+        updActionRow.addView(makeButton("Cek Update", BTN_SECONDARY_BG, TEXT_PRIMARY, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 GitHubAutoUpdater.checkAndUpdate(AccessibilityHubActivity.this, true, false, false, null);
             }
         }), halfLp(true));
 
-        updPrimaryBtn = makeButton("Update Otomatis", 0xFF2563EB, new View.OnClickListener() {
+        updPrimaryBtn = makeButton("Update Otomatis", IOS_BLUE, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!GitHubAutoUpdater.canInstallPackages(AccessibilityHubActivity.this)) {
@@ -484,11 +608,12 @@ public class AccessibilityHubActivity extends Activity
         setContentView(outer);
     }
 
-    private LinearLayout makeCard(int fill, int stroke) {
+    private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        card.setBackground(OsBoxModels.roundRect(this, fill, 18, stroke, 1));
+        card.setBackground(OsBoxModels.roundRect(this, CARD_WHITE, 18, CARD_BORDER, 1));
+        card.setElevation(dp(2));
         return card;
     }
 
@@ -512,16 +637,17 @@ public class AccessibilityHubActivity extends Activity
         return lp;
     }
 
-    private TextView makeButton(String text, int bg, View.OnClickListener click) {
+    private TextView makeButton(String text, int bg, int textColor, View.OnClickListener click) {
         TextView tv = new TextView(this);
         tv.setTypeface(OsBoxModels.fontBold());
         tv.setText(text);
-        tv.setTextColor(Color.WHITE);
+        tv.setTextColor(textColor);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setGravity(Gravity.CENTER);
         tv.setMinimumHeight(dp(48));
         tv.setPadding(dp(10), dp(10), dp(10), dp(10));
-        tv.setBackground(OsBoxModels.roundRect(this, bg, 14, 0x26FFFFFF, 1));
+        int stroke = (bg == BTN_SECONDARY_BG) ? 0xFFD1D1D6 : 0x00000000;
+        tv.setBackground(OsBoxModels.roundRect(this, bg, 14, stroke, stroke == 0 ? 0 : 1));
         tv.setOnClickListener(click);
         return tv;
     }
@@ -571,17 +697,18 @@ public class AccessibilityHubActivity extends Activity
         accStatusBadge.setText(accOn ? "AKTIF" : "NONAKTIF");
         accStatusBadge.setTextColor(Color.WHITE);
         accStatusBadge.setBackground(OsBoxModels.roundRect(
-                this, accOn ? 0xFF16A34A : 0xFFD97706, 12, 0, 0));
+                this, accOn ? IOS_GREEN : IOS_ORANGE, 12, 0, 0));
         if (accActionBtn != null) {
             accActionBtn.setText(accOn ? "Buka Menu Pintasan" : "Aktifkan Aksesibilitas");
+            accActionBtn.setTextColor(Color.WHITE);
             accActionBtn.setBackground(OsBoxModels.roundRect(
-                    this, accOn ? 0xFF16A34A : 0xFF2563EB, 14, 0x26FFFFFF, 1));
+                    this, accOn ? IOS_GREEN : IOS_BLUE, 14, 0, 0));
         }
 
         if (wifiStatusTv != null) {
             wifiStatusTv.setText(isWifiConnected()
-                    ? "Status: Wi-Fi terhubung · Ketuk untuk buka kontrol di jendela OS Box."
-                    : "Status: Seluler / Offline · Ketuk untuk buka panel Wi-Fi & MiFi OS Box.");
+                    ? "Wi-Fi terhubung · Buka Ruang Virtual Apps, panel Wi-Fi/MiFi, atau Terminal Jaringan."
+                    : "Seluler / Offline · Buka Ruang Virtual Apps, panel Wi-Fi/MiFi, atau Terminal Jaringan.");
         }
 
         if (audioManager != null && volValueTv != null) {
@@ -614,20 +741,25 @@ public class AccessibilityHubActivity extends Activity
             pipSuggestToggleBtn.setText(pipSuggestOn
                     ? "Saran Otomatis Semua Situs: ON"
                     : "Saran Otomatis Semua Situs: OFF");
+            pipSuggestToggleBtn.setTextColor(pipSuggestOn ? Color.WHITE : TEXT_PRIMARY);
             pipSuggestToggleBtn.setBackground(OsBoxModels.roundRect(
-                    this, pipSuggestOn ? 0xFF16A34A : 0xFF475569, 14, 0x26FFFFFF, 1));
+                    this, pipSuggestOn ? IOS_GREEN : BTN_SECONDARY_BG, 14,
+                    pipSuggestOn ? 0 : 0xFFD1D1D6, pipSuggestOn ? 0 : 1));
         }
 
         boolean gpsOn = FakeGpsManager.isEnabled(this);
         if (gpsStatusTv != null) {
-            gpsStatusTv.setText(gpsOn
+            int favCount = FakeGpsManager.getFavorites(this).size();
+            String favInfo = favCount > 0 ? " · " + favCount + " favorit" : "";
+            gpsStatusTv.setText((gpsOn
                     ? "ON · " + FakeGpsManager.getSavedLabel(this)
-                    : "OFF · Lokasi normal (" + FakeGpsManager.getSavedLabel(this) + ")");
+                    : "OFF · Lokasi normal (" + FakeGpsManager.getSavedLabel(this) + ")") + favInfo);
         }
         if (gpsToggleBtn != null) {
             gpsToggleBtn.setText(gpsOn ? "Matikan GPS" : "Aktifkan GPS");
+            gpsToggleBtn.setTextColor(Color.WHITE);
             gpsToggleBtn.setBackground(OsBoxModels.roundRect(
-                    this, gpsOn ? 0xFFDC2626 : 0xFF15803D, 14, 0x26FFFFFF, 1));
+                    this, gpsOn ? IOS_RED : IOS_GREEN, 14, 0, 0));
         }
 
         refreshUpdateUi(GitHubAutoUpdater.getSnapshot(this));
@@ -660,60 +792,62 @@ public class AccessibilityHubActivity extends Activity
         int badgeColor;
         boolean showProgress = false;
         String primaryText = "Update Sekarang";
-        int primaryColor = 0xFF2563EB;
+        int primaryColor = IOS_BLUE;
+        int primaryTextColor = Color.WHITE;
 
         switch (snap.state) {
             case CHECKING:
                 badge = "CEK...";
-                badgeColor = 0xFF2563EB;
+                badgeColor = IOS_BLUE;
                 primaryText = "Mengecek...";
                 break;
             case UP_TO_DATE:
                 badge = "TERBARU";
-                badgeColor = 0xFF16A34A;
+                badgeColor = IOS_GREEN;
                 primaryText = "Sudah Terbaru";
-                primaryColor = 0xFF334155;
+                primaryColor = BTN_SECONDARY_BG;
+                primaryTextColor = TEXT_PRIMARY;
                 break;
             case UPDATE_AVAILABLE:
                 badge = "UPDATE";
-                badgeColor = 0xFF2563EB;
+                badgeColor = IOS_BLUE;
                 primaryText = GitHubAutoUpdater.canInstallPackages(this)
                         ? "Unduh & Pasang" : "Izinkan Install";
                 primaryColor = GitHubAutoUpdater.canInstallPackages(this)
-                        ? 0xFF16A34A : 0xFFD97706;
+                        ? IOS_GREEN : IOS_ORANGE;
                 break;
             case DOWNLOADING:
                 badge = snap.progressPct + "%";
-                badgeColor = 0xFF0284C7;
+                badgeColor = IOS_BLUE;
                 showProgress = true;
                 primaryText = "Mengunduh...";
                 break;
             case READY_TO_INSTALL:
                 badge = "SIAP";
-                badgeColor = 0xFF16A34A;
+                badgeColor = IOS_GREEN;
                 primaryText = "Pasang Update";
-                primaryColor = 0xFF16A34A;
+                primaryColor = IOS_GREEN;
                 break;
             case INSTALLING:
                 badge = "PASANG";
-                badgeColor = 0xFF16A34A;
+                badgeColor = IOS_GREEN;
                 showProgress = true;
                 primaryText = "Memasang...";
                 break;
             case NEEDS_PERMISSION:
                 badge = "IZIN";
-                badgeColor = 0xFFD97706;
+                badgeColor = IOS_ORANGE;
                 primaryText = "Izinkan Install";
-                primaryColor = 0xFFD97706;
+                primaryColor = IOS_ORANGE;
                 break;
             case ERROR:
                 badge = "INFO";
-                badgeColor = 0xFFDC2626;
+                badgeColor = IOS_RED;
                 primaryText = "Coba Update";
                 break;
             default:
                 badge = "SIAP";
-                badgeColor = 0xFF475569;
+                badgeColor = TEXT_SECONDARY;
                 primaryText = GitHubAutoUpdater.canInstallPackages(this)
                         ? "Update Sekarang" : "Izinkan Install";
                 break;
@@ -744,21 +878,28 @@ public class AccessibilityHubActivity extends Activity
         boolean autoOn = GitHubAutoUpdater.isAutoUpdateEnabled(this);
         if (updAutoToggleBtn != null) {
             updAutoToggleBtn.setText(autoOn ? "Auto-Cek: ON" : "Auto-Cek: OFF");
+            updAutoToggleBtn.setTextColor(autoOn ? Color.WHITE : TEXT_PRIMARY);
             updAutoToggleBtn.setBackground(OsBoxModels.roundRect(
-                    this, autoOn ? 0xFF1D4ED8 : 0xFF334155, 14, 0x26FFFFFF, 1));
+                    this, autoOn ? IOS_BLUE : BTN_SECONDARY_BG, 14,
+                    autoOn ? 0 : 0xFFD1D1D6, autoOn ? 0 : 1));
         }
 
         boolean wifiOnly = GitHubAutoUpdater.isWifiOnly(this);
         if (updWifiToggleBtn != null) {
             updWifiToggleBtn.setText(wifiOnly ? "Wi-Fi Saja: ON" : "Semua Jaringan");
+            updWifiToggleBtn.setTextColor(wifiOnly ? Color.WHITE : TEXT_PRIMARY);
             updWifiToggleBtn.setBackground(OsBoxModels.roundRect(
-                    this, wifiOnly ? 0xFF0F766E : 0xFF475569, 14, 0x26FFFFFF, 1));
+                    this, wifiOnly ? IOS_TEAL : BTN_SECONDARY_BG, 14,
+                    wifiOnly ? 0 : 0xFFD1D1D6, wifiOnly ? 0 : 1));
         }
 
         if (updPrimaryBtn != null) {
             updPrimaryBtn.setText(primaryText);
+            updPrimaryBtn.setTextColor(primaryTextColor);
             updPrimaryBtn.setBackground(OsBoxModels.roundRect(
-                    this, primaryColor, 14, 0x26FFFFFF, 1));
+                    this, primaryColor, 14,
+                    primaryColor == BTN_SECONDARY_BG ? 0xFFD1D1D6 : 0,
+                    primaryColor == BTN_SECONDARY_BG ? 1 : 0));
         }
     }
 

@@ -10,6 +10,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class FakeGpsManager {
@@ -19,6 +23,10 @@ public final class FakeGpsManager {
     private static final String KEY_LABEL = "fake_gps_label";
     private static final String KEY_LAT = "fake_gps_lat";
     private static final String KEY_LNG = "fake_gps_lng";
+    private static final String KEY_FAVORITES_JSON = "fake_gps_favorites_json";
+    private static final String KEY_HISTORY_JSON = "fake_gps_history_json";
+    private static final int MAX_FAVORITES = 20;
+    private static final int MAX_HISTORY = 10;
 
     public static final String DEFAULT_LABEL = "Jakarta";
     public static final double DEFAULT_LAT = -6.2088;
@@ -161,6 +169,142 @@ public final class FakeGpsManager {
             pushMockLocations(appContext, activeLat, activeLng);
         }
         notifyListeners();
+    }
+
+    // ---- FAVORITES & SEARCH HISTORY ----
+    private static JSONArray loadJsonArray(Context ctx, String key) {
+        try {
+            String raw = prefs(ctx).getString(key, "[]");
+            return new JSONArray(raw == null ? "[]" : raw);
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private static void saveJsonArray(Context ctx, String key, JSONArray arr) {
+        prefs(ctx).edit().putString(key, arr.toString()).apply();
+    }
+
+    private static boolean isSameCoords(double lat1, double lng1, double lat2, double lng2) {
+        return Math.abs(lat1 - lat2) < 0.0002 && Math.abs(lng1 - lng2) < 0.0002;
+    }
+
+    public static List<PresetLocation> getFavorites(Context ctx) {
+        JSONArray arr = loadJsonArray(ctx, KEY_FAVORITES_JSON);
+        List<PresetLocation> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            String label = obj.optString("label", "Favorit");
+            double lat = obj.optDouble("lat", Double.NaN);
+            double lng = obj.optDouble("lng", Double.NaN);
+            if (!Double.isNaN(lat) && !Double.isNaN(lng)) {
+                out.add(new PresetLocation(label, lat, lng));
+            }
+        }
+        return out;
+    }
+
+    public static boolean isFavorite(Context ctx, String label, double lat, double lng) {
+        for (PresetLocation p : getFavorites(ctx)) {
+            if (isSameCoords(p.lat, p.lng, lat, lng)
+                    || (label != null && p.label.equalsIgnoreCase(label.trim()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void addFavorite(Context ctx, String label, double lat, double lng) {
+        double cLat = Math.max(-90.0, Math.min(90.0, lat));
+        double cLng = Math.max(-180.0, Math.min(180.0, lng));
+        String safeLabel = (label == null || label.trim().isEmpty()) ? "Favorit" : label.trim();
+        JSONArray cur = loadJsonArray(ctx, KEY_FAVORITES_JSON);
+        JSONArray next = new JSONArray();
+        try {
+            JSONObject item = new JSONObject();
+            item.put("label", safeLabel);
+            item.put("lat", cLat);
+            item.put("lng", cLng);
+            next.put(item);
+        } catch (Exception ignored) {
+            return;
+        }
+        for (int i = 0; i < cur.length() && next.length() < MAX_FAVORITES; i++) {
+            JSONObject obj = cur.optJSONObject(i);
+            if (obj == null) continue;
+            double eLat = obj.optDouble("lat", Double.NaN);
+            double eLng = obj.optDouble("lng", Double.NaN);
+            String eLbl = obj.optString("label", "");
+            if (!isSameCoords(eLat, eLng, cLat, cLng) && !eLbl.equalsIgnoreCase(safeLabel)) {
+                next.put(obj);
+            }
+        }
+        saveJsonArray(ctx, KEY_FAVORITES_JSON, next);
+    }
+
+    public static void removeFavorite(Context ctx, String label, double lat, double lng) {
+        JSONArray cur = loadJsonArray(ctx, KEY_FAVORITES_JSON);
+        JSONArray next = new JSONArray();
+        for (int i = 0; i < cur.length(); i++) {
+            JSONObject obj = cur.optJSONObject(i);
+            if (obj == null) continue;
+            double eLat = obj.optDouble("lat", Double.NaN);
+            double eLng = obj.optDouble("lng", Double.NaN);
+            String eLbl = obj.optString("label", "");
+            boolean match = isSameCoords(eLat, eLng, lat, lng)
+                    && (label == null || eLbl.equalsIgnoreCase(label.trim()));
+            if (!match) next.put(obj);
+        }
+        saveJsonArray(ctx, KEY_FAVORITES_JSON, next);
+    }
+
+    public static List<PresetLocation> getHistory(Context ctx) {
+        JSONArray arr = loadJsonArray(ctx, KEY_HISTORY_JSON);
+        List<PresetLocation> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            String label = obj.optString("label", "Lokasi");
+            double lat = obj.optDouble("lat", Double.NaN);
+            double lng = obj.optDouble("lng", Double.NaN);
+            if (!Double.isNaN(lat) && !Double.isNaN(lng)) {
+                out.add(new PresetLocation(label, lat, lng));
+            }
+        }
+        return out;
+    }
+
+    public static void recordHistory(Context ctx, String label, double lat, double lng) {
+        double cLat = Math.max(-90.0, Math.min(90.0, lat));
+        double cLng = Math.max(-180.0, Math.min(180.0, lng));
+        String safeLabel = (label == null || label.trim().isEmpty()) ? "Kustom" : label.trim();
+        JSONArray cur = loadJsonArray(ctx, KEY_HISTORY_JSON);
+        JSONArray next = new JSONArray();
+        try {
+            JSONObject item = new JSONObject();
+            item.put("label", safeLabel);
+            item.put("lat", cLat);
+            item.put("lng", cLng);
+            next.put(item);
+        } catch (Exception ignored) {
+            return;
+        }
+        for (int i = 0; i < cur.length() && next.length() < MAX_HISTORY; i++) {
+            JSONObject obj = cur.optJSONObject(i);
+            if (obj == null) continue;
+            double eLat = obj.optDouble("lat", Double.NaN);
+            double eLng = obj.optDouble("lng", Double.NaN);
+            String eLbl = obj.optString("label", "");
+            if (!isSameCoords(eLat, eLng, cLat, cLng) && !eLbl.equalsIgnoreCase(safeLabel)) {
+                next.put(obj);
+            }
+        }
+        saveJsonArray(ctx, KEY_HISTORY_JSON, next);
+    }
+
+    public static void clearHistory(Context ctx) {
+        saveJsonArray(ctx, KEY_HISTORY_JSON, new JSONArray());
     }
 
     public static Result toggle(Context ctx) {

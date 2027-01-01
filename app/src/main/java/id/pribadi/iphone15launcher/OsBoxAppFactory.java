@@ -460,7 +460,7 @@ final class OsBoxAppFactory {
 
         final EditText input = new EditText(act);
         final String[] quickCmds = new String[]{
-                "gateway", "ifconfig", "ping 1.1.1.1", "myip",
+                "apps", "gateway", "ifconfig", "ping 1.1.1.1", "myip",
                 "nslookup google.com", "netstat", "proxy show", "mifi", "help", "clear"
         };
         for (final String cmd : quickCmds) {
@@ -570,14 +570,17 @@ final class OsBoxAppFactory {
         String res;
         if ("help".equals(lower)) {
             res = gw.getHelpSection() + "\n\n"
-                    + "--- Perintah Sistem OS Box ---\n"
-                    + "  ls / pwd / date / uname / whoami\n"
-                    + "  battery / mem / wifi / gps\n"
-                    + "  open <nama>  - buka modul OS Box\n"
-                    + "  theme <nama> - midnight|aurora|ember|graphite\n"
+                    + "--- Perintah Sistem & Ruang Virtual OS Box ---\n"
+                    + "  apps [cari]         - daftar aplikasi Android & dock virtual\n"
+                    + "  open <nama/paket>   - buka modul OS Box atau app terpisah\n"
+                    + "  pin <nama/paket>    - sematkan app ke Dock Virtual\n"
+                    + "  unpin <nama/paket>  - lepas app dari Dock Virtual\n"
+                    + "  web <url>           - buka situs di dalam jendela OS Box\n"
+                    + "  ls / pwd / date / uname / whoami / battery / mem / wifi / gps\n"
+                    + "  theme <nama>        - midnight|aurora|ember|graphite\n"
                     + "  calc <a op b> | echo <teks> | clear | exit";
         } else if ("ls".equals(lower)) {
-            res = "Desktop/  Dokumen/  Catatan/  OS_Modules/\n"
+            res = "Desktop/  Dokumen/  Catatan/  OS_Modules/  VirtualDock/\n"
                     + "apps: os_hub, files, terminal, notes, calc, monitor, media, network, gps, clock, apps, settings";
         } else if ("pwd".equals(lower)) {
             res = "/home/pribadi/OSBox/Desktop";
@@ -611,14 +614,92 @@ final class OsBoxAppFactory {
             OsBoxModels.DesktopTheme theme = OsBoxModels.getThemeById(t);
             host.applyTheme(theme.id);
             res = "Tema diubah ke: " + theme.name;
+        } else if ("apps".equals(lower) || lower.startsWith("apps ")) {
+            final String filter = lower.length() > 5 ? cmd.substring(5).trim().toLowerCase(Locale.ROOT) : "";
+            final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+            output.append("Memuat daftar aplikasi ruang virtual...\n");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final java.util.List<OsBoxVirtualWorkspace.AppEntry> entries =
+                            OsBoxVirtualWorkspace.loadInstalledAppsSync(act, false);
+                    final java.util.List<String> pinned = OsBoxVirtualWorkspace.getPinnedPackages(act);
+                    final StringBuilder sb = new StringBuilder();
+                    sb.append("Mode peluncuran: ")
+                            .append(OsBoxVirtualWorkspace.modeLabel(OsBoxVirtualWorkspace.getLaunchMode(act)))
+                            .append(" | Disematkan: ").append(pinned.size()).append("\n");
+                    int count = 0;
+                    for (OsBoxVirtualWorkspace.AppEntry e : entries) {
+                        if (!filter.isEmpty()
+                                && !e.label.toLowerCase(Locale.ROOT).contains(filter)
+                                && !e.pkg.toLowerCase(Locale.ROOT).contains(filter)) {
+                            continue;
+                        }
+                        sb.append(pinned.contains(e.pkg) ? " ★ " : " - ")
+                                .append(e.label).append("  (").append(e.pkg).append(")\n");
+                        count++;
+                        if (count >= 25) break;
+                    }
+                    if (count == 0) {
+                        sb.append("Tidak ada aplikasi cocok dengan '").append(filter).append("'.\n");
+                    } else if (entries.size() > count && filter.isEmpty()) {
+                        sb.append("... total ").append(entries.size()).append(" app (gunakan: apps <nama>)\n");
+                    }
+                    sb.append("Ketik 'open <nama>' atau 'pin <nama>'.\n\nosbox@gw:~$ ");
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            output.append(sb.toString());
+                            scroll.post(new Runnable() {
+                                @Override public void run() { scroll.fullScroll(View.FOCUS_DOWN); }
+                            });
+                        }
+                    });
+                }
+            }).start();
+            return;
+        } else if (lower.startsWith("pin ")) {
+            String target = cmd.substring(4).trim();
+            OsBoxVirtualWorkspace.AppEntry found = OsBoxVirtualWorkspace.findAppByQuery(act, target);
+            if (found != null) {
+                OsBoxVirtualWorkspace.pinApp(act, found.pkg);
+                res = "Disematkan ke Dock Virtual: " + found.label + " (" + found.pkg + ")";
+            } else {
+                res = "Aplikasi tidak ditemukan: " + target;
+            }
+        } else if (lower.startsWith("unpin ")) {
+            String target = cmd.substring(6).trim();
+            OsBoxVirtualWorkspace.AppEntry found = OsBoxVirtualWorkspace.findAppByQuery(act, target);
+            if (found != null) {
+                OsBoxVirtualWorkspace.unpinApp(act, found.pkg);
+                res = "Dilepas dari Dock Virtual: " + found.label;
+            } else {
+                OsBoxVirtualWorkspace.unpinApp(act, target);
+                res = "Mencoba melepas paket: " + target;
+            }
+        } else if (lower.startsWith("web ")) {
+            String url = cmd.substring(4).trim();
+            if (OsBoxVirtualWorkspace.openWebContainer(act, host, "", url, output)) {
+                res = "Membuka container Web App di OS Box: " + url;
+            } else {
+                res = "URL tidak valid. Gunakan format: web https://contoh.com";
+            }
         } else if (lower.startsWith("open ")) {
-            String target = lower.substring(5).trim();
-            String mapped = resolveAppId(target);
+            String target = cmd.substring(5).trim();
+            String tLower = target.toLowerCase(Locale.ROOT);
+            String mapped = resolveAppId(tLower);
             if (mapped != null) {
                 host.streamApp(mapped, output);
                 res = "Mengalirkan antarmuka '" + mapped + "' dari OS Box...";
             } else {
-                res = "Aplikasi tidak ditemukan: " + target;
+                OsBoxVirtualWorkspace.AppEntry found = OsBoxVirtualWorkspace.findAppByQuery(act, target);
+                if (found != null) {
+                    String mode = OsBoxVirtualWorkspace.getLaunchMode(act);
+                    OsBoxVirtualWorkspace.launchApp(act, found.pkg, mode);
+                    res = "Meluncurkan " + found.label + " [" + OsBoxVirtualWorkspace.modeLabel(mode) + "]";
+                } else {
+                    res = "Aplikasi/modul tidak ditemukan: " + target + " (coba 'apps " + target + "')";
+                }
             }
         } else if (lower.startsWith("calc ")) {
             res = evalSimpleExpr(cmd.substring(5).trim());

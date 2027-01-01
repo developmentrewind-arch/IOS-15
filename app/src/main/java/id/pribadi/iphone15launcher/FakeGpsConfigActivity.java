@@ -34,11 +34,15 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
 
     private TextView statusBadge;
     private TextView toggleButton;
+    private TextView favoriteToggleBtn;
     private TextView warningText;
     private EditText searchInput;
     private TextView searchBtn;
     private TextView searchStatusText;
     private LinearLayout searchResultsContainer;
+    private LinearLayout favoritesContainer;
+    private LinearLayout historyContainer;
+    private TextView historyClearBtn;
     private EditText latInput;
     private EditText lngInput;
     private String selectedLabel;
@@ -138,8 +142,19 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         });
         LinearLayout.LayoutParams togLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        togLp.bottomMargin = dp(10);
+        togLp.bottomMargin = dp(8);
         card.addView(toggleButton, togLp);
+
+        favoriteToggleBtn = makeActionChip("☆ Simpan ke Favorit", 0x33FBBF24, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleCurrentFavorite();
+            }
+        });
+        LinearLayout.LayoutParams favBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        favBtnLp.bottomMargin = dp(10);
+        card.addView(favoriteToggleBtn, favBtnLp);
 
         // Warning card if Mock Location app isn't configured in Developer Options
         warningText = new TextView(this);
@@ -229,6 +244,59 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         resLp.bottomMargin = dp(10);
         card.addView(searchResultsContainer, resLp);
+
+        // Favorite locations section
+        TextView favLabel = new TextView(this);
+        favLabel.setTypeface(fontMedium);
+        favLabel.setText("Lokasi Favorit");
+        favLabel.setTextColor(0xFFFDE68A);
+        favLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams flLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flLp.bottomMargin = dp(6);
+        card.addView(favLabel, flLp);
+
+        favoritesContainer = new LinearLayout(this);
+        favoritesContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams fcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fcLp.bottomMargin = dp(10);
+        card.addView(favoritesContainer, fcLp);
+
+        // Search history section
+        LinearLayout histHdr = new LinearLayout(this);
+        histHdr.setOrientation(LinearLayout.HORIZONTAL);
+        histHdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView histLabel = new TextView(this);
+        histLabel.setTypeface(fontMedium);
+        histLabel.setText("Riwayat Pencarian");
+        histLabel.setTextColor(0xDDFFFFFF);
+        histLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        histHdr.addView(histLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        historyClearBtn = new TextView(this);
+        historyClearBtn.setTypeface(fontMedium);
+        historyClearBtn.setText("Hapus Semua");
+        historyClearBtn.setTextColor(0xFF7DD3FC);
+        historyClearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        historyClearBtn.setMinimumHeight(dp(48));
+        historyClearBtn.setGravity(Gravity.CENTER_VERTICAL);
+        historyClearBtn.setPadding(dp(8), 0, dp(4), 0);
+        historyClearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                FakeGpsManager.clearHistory(FakeGpsConfigActivity.this);
+                renderSavedSections();
+            }
+        });
+        histHdr.addView(historyClearBtn);
+        card.addView(histHdr);
+
+        historyContainer = new LinearLayout(this);
+        historyContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hcLp.bottomMargin = dp(10);
+        card.addView(historyContainer, hcLp);
 
         // Preset label
         TextView presetLabel = new TextView(this);
@@ -393,6 +461,7 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
             }
             selectedLabel = "Kustom";
             FakeGpsManager.saveLocation(this, selectedLabel, lat, lng);
+            FakeGpsManager.recordHistory(this, selectedLabel, lat, lng);
             Toast.makeText(this,
                     String.format(Locale.US, "Koordinat disimpan: %.4f, %.4f", lat, lng),
                     Toast.LENGTH_SHORT).show();
@@ -496,6 +565,8 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
                     }
                     FakeGpsManager.saveLocation(
                             FakeGpsConfigActivity.this, item.title, item.lat, item.lng);
+                    FakeGpsManager.recordHistory(
+                            FakeGpsConfigActivity.this, item.title, item.lat, item.lng);
                     if (searchStatusText != null) {
                         searchStatusText.setText("Lokasi dipilih: " + item.title);
                     }
@@ -534,9 +605,137 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         }
     }
 
+    private void toggleCurrentFavorite() {
+        String label = !TextUtils.isEmpty(selectedLabel) ? selectedLabel : FakeGpsManager.getSavedLabel(this);
+        double lat = FakeGpsManager.getSavedLat(this);
+        double lng = FakeGpsManager.getSavedLng(this);
+        if (FakeGpsManager.isFavorite(this, label, lat, lng)) {
+            FakeGpsManager.removeFavorite(this, label, lat, lng);
+            Toast.makeText(this, label + " dihapus dari favorit.", Toast.LENGTH_SHORT).show();
+        } else {
+            FakeGpsManager.addFavorite(this, label, lat, lng);
+            Toast.makeText(this, label + " disimpan ke favorit.", Toast.LENGTH_SHORT).show();
+        }
+        refreshStatusUi();
+    }
+
+    private void applySavedEntry(FakeGpsManager.PresetLocation loc) {
+        selectedLabel = loc.label;
+        if (latInput != null) latInput.setText(String.format(Locale.US, "%.5f", loc.lat));
+        if (lngInput != null) lngInput.setText(String.format(Locale.US, "%.5f", loc.lng));
+        FakeGpsManager.saveLocation(this, loc.label, loc.lat, loc.lng);
+        FakeGpsManager.recordHistory(this, loc.label, loc.lat, loc.lng);
+        Toast.makeText(this, "Lokasi diset ke " + loc.label, Toast.LENGTH_SHORT).show();
+        refreshStatusUi();
+    }
+
+    private void renderSavedSections() {
+        if (favoritesContainer != null) {
+            favoritesContainer.removeAllViews();
+            List<FakeGpsManager.PresetLocation> favs = FakeGpsManager.getFavorites(this);
+            if (favs.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText("Belum ada lokasi favorit. Ketuk \"Simpan ke Favorit\" di atas.");
+                empty.setTextColor(0x88FFFFFF);
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                favoritesContainer.addView(empty);
+            } else {
+                for (final FakeGpsManager.PresetLocation loc : favs) {
+                    favoritesContainer.addView(makeSavedLocationRow(loc, true), savedRowLp());
+                }
+            }
+        }
+        if (historyContainer != null) {
+            historyContainer.removeAllViews();
+            List<FakeGpsManager.PresetLocation> hist = FakeGpsManager.getHistory(this);
+            if (historyClearBtn != null) {
+                historyClearBtn.setVisibility(hist.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            if (hist.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText("Riwayat pencarian masih kosong.");
+                empty.setTextColor(0x88FFFFFF);
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                historyContainer.addView(empty);
+            } else {
+                for (final FakeGpsManager.PresetLocation loc : hist) {
+                    historyContainer.addView(makeSavedLocationRow(loc, false), savedRowLp());
+                }
+            }
+        }
+    }
+
+    private LinearLayout.LayoutParams savedRowLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
+        return lp;
+    }
+
+    private View makeSavedLocationRow(final FakeGpsManager.PresetLocation loc, boolean isFav) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.setPadding(dp(12), dp(8), dp(6), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(isFav ? 0x26FBBF24 : 0x1EFFFFFF);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), isFav ? 0x55FBBF24 : 0x2AFFFFFF);
+        row.setBackground(bg);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(this);
+        titleTv.setTypeface(fontMedium);
+        titleTv.setText((isFav ? "★ " : "") + loc.label);
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(titleTv);
+
+        TextView coordTv = new TextView(this);
+        coordTv.setText(String.format(Locale.US, "%.4f, %.4f", loc.lat, loc.lng));
+        coordTv.setTextColor(0x99FFFFFF);
+        coordTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        col.addView(coordTv);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (isFav) {
+            TextView del = new TextView(this);
+            del.setTypeface(fontBold);
+            del.setText("×");
+            del.setTextColor(0xFFFCA5A5);
+            del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            del.setGravity(Gravity.CENTER);
+            del.setMinimumWidth(dp(48));
+            del.setMinimumHeight(dp(48));
+            del.setContentDescription("Hapus favorit " + loc.label);
+            del.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    FakeGpsManager.removeFavorite(FakeGpsConfigActivity.this, loc.label, loc.lat, loc.lng);
+                    refreshStatusUi();
+                }
+            });
+            row.addView(del);
+        }
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applySavedEntry(loc);
+            }
+        });
+        return row;
+    }
+
     private void refreshStatusUi() {
         boolean active = FakeGpsManager.isEnabled(this);
         String label = FakeGpsManager.getSavedLabel(this);
+        double lat = FakeGpsManager.getSavedLat(this);
+        double lng = FakeGpsManager.getSavedLng(this);
 
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(12));
@@ -552,6 +751,17 @@ public class FakeGpsConfigActivity extends Activity implements FakeGpsManager.St
         toggleButton.setText(active
                 ? "Matikan Fake GPS (" + label + ")"
                 : "Aktifkan Fake GPS (" + label + ")");
+
+        if (favoriteToggleBtn != null) {
+            boolean isFav = FakeGpsManager.isFavorite(this, label, lat, lng);
+            favoriteToggleBtn.setText(isFav ? "★ Tersimpan di Favorit (" + label + ")" : "☆ Simpan ke Favorit (" + label + ")");
+            GradientDrawable fbBg = new GradientDrawable();
+            fbBg.setCornerRadius(dp(16));
+            fbBg.setColor(isFav ? 0xFFCA8A04 : 0x33FBBF24);
+            fbBg.setStroke(dp(1), isFav ? 0x88FDE047 : 0x55FBBF24);
+            favoriteToggleBtn.setBackground(fbBg);
+        }
+        renderSavedSections();
     }
 
     @Override

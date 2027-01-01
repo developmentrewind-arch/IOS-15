@@ -579,10 +579,10 @@ final class FloatingOsBoxOverlay implements OsBoxAppFactory.OsBoxHost {
         if (dockBar == null) return;
         dockBar.removeAllViews();
         addDockChip("⊞", "Desktop", VIEW_DESKTOP);
+        addDockChip("Apps", "Ruang Virtual", OsBoxModels.APP_ANDROID_APPS);
         addDockChip("Wi-Fi", "Jaringan", OsBoxModels.APP_NETWORK);
         addDockChip("Box", "OS Box", OsBoxModels.APP_OS_HUB);
         addDockChip("Term", "Terminal", OsBoxModels.APP_TERMINAL);
-        addDockChip("Note", "Catatan", OsBoxModels.APP_NOTES);
     }
 
     private void addDockChip(String text, String desc, final String targetId) {
@@ -679,14 +679,6 @@ final class FloatingOsBoxOverlay implements OsBoxAppFactory.OsBoxHost {
 
     @Override
     public void launchAndroidPackage(String pkg) {
-        try {
-            Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(launch);
-            }
-        } catch (Exception e) {
-            Toast.makeText(ctx, "Tidak dapat membuka aplikasi.", Toast.LENGTH_SHORT).show();
-        }
+        OsBoxVirtualWorkspace.launchApp(ctx, pkg, OsBoxVirtualWorkspace.getLaunchMode(ctx));
     }
 }

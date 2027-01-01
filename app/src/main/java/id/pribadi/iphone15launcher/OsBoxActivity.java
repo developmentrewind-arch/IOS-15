@@ -1240,15 +1240,7 @@ public class OsBoxActivity extends Activity
 
     @Override
     public void launchAndroidPackage(String pkg) {
-        try {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(launch);
-            }
-        } catch (Exception e) {
-            Toast.makeText(this, "Tidak dapat membuka aplikasi.", Toast.LENGTH_SHORT).show();
-        }
+        OsBoxVirtualWorkspace.launchApp(this, pkg, OsBoxVirtualWorkspace.getLaunchMode(this));
     }
 
     private void adjustMediaVolume(int dir) {

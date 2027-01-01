@@ -115,7 +115,7 @@ final class OsBoxModels {
                 0xFF16A34A, 0xFF4ADE80, false));
         APPS.add(new DesktopApp(APP_CLOCK, "Jam", "Stopwatch & Timer", "Alat",
                 0xFF4F46E5, 0xFF818CF8, false));
-        APPS.add(new DesktopApp(APP_ANDROID_APPS, "Apps", "Aplikasi Terpasang", "Sistem",
+        APPS.add(new DesktopApp(APP_ANDROID_APPS, "Ruang Virtual", "App & Web Container", "Sistem",
                 0xFF7C3AED, 0xFFC084FC, true));
         APPS.add(new DesktopApp(APP_SETTINGS, "Pengaturan", "Tema & Kontrol OS", "Sistem",
                 0xFF475569, 0xFF64748B, false));

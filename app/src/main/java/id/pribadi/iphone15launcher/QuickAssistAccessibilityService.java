@@ -41,7 +41,16 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private static final String PREFS_NAME = "iphone15_launcher_prefs";
     private static final String KEY_BUBBLE_X = "assist_bubble_x";
     private static final String KEY_BUBBLE_Y = "assist_bubble_y";
+    private static final String KEY_BUBBLE_SIZE_DP = "assist_bubble_size_dp";
+    private static final String KEY_BUBBLE_ALPHA_PCT = "assist_bubble_alpha_pct";
     private static final String KEY_LAST_VOL = "assist_last_volume";
+
+    public static final int DEFAULT_BUBBLE_SIZE_DP = 48;
+    public static final int MIN_BUBBLE_SIZE_DP = 40;
+    public static final int MAX_BUBBLE_SIZE_DP = 72;
+    public static final int DEFAULT_BUBBLE_ALPHA_PCT = 85;
+    public static final int MIN_BUBBLE_ALPHA_PCT = 30;
+    public static final int MAX_BUBBLE_ALPHA_PCT = 100;
 
     private static volatile boolean connected = false;
     private static volatile WeakReference<QuickAssistAccessibilityService> instanceRef =
@@ -52,6 +61,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private SharedPreferences prefs;
 
     private FrameLayout bubbleContainer;
+    private FrameLayout bubbleVisualCircle;
+    private AssistGlyphView bubbleGlyphIcon;
     private WindowManager.LayoutParams bubbleParams;
     private View bubbleGpsDot;
 
@@ -102,6 +113,52 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             return true;
         }
         return false;
+    }
+
+    public static int getBubbleSizeDp(Context ctx) {
+        int val = ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_BUBBLE_SIZE_DP, DEFAULT_BUBBLE_SIZE_DP);
+        return clamp(val, MIN_BUBBLE_SIZE_DP, MAX_BUBBLE_SIZE_DP);
+    }
+
+    public static void setBubbleSizeDp(Context ctx, int sizeDp) {
+        int safe = clamp(sizeDp, MIN_BUBBLE_SIZE_DP, MAX_BUBBLE_SIZE_DP);
+        ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_BUBBLE_SIZE_DP, safe)
+                .apply();
+        applyBubbleAppearanceIfRunning();
+    }
+
+    public static int getBubbleAlphaPct(Context ctx) {
+        int val = ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_BUBBLE_ALPHA_PCT, DEFAULT_BUBBLE_ALPHA_PCT);
+        return clamp(val, MIN_BUBBLE_ALPHA_PCT, MAX_BUBBLE_ALPHA_PCT);
+    }
+
+    public static void setBubbleAlphaPct(Context ctx, int alphaPct) {
+        int safe = clamp(alphaPct, MIN_BUBBLE_ALPHA_PCT, MAX_BUBBLE_ALPHA_PCT);
+        ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_BUBBLE_ALPHA_PCT, safe)
+                .apply();
+        applyBubbleAppearanceIfRunning();
+    }
+
+    public static void applyBubbleAppearanceIfRunning() {
+        final QuickAssistAccessibilityService svc = instanceRef.get();
+        if (svc != null) {
+            svc.mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    svc.applyBubbleAppearance();
+                }
+            });
+        }
     }
 
     public static boolean showPipOverlayIfRunning() {
@@ -371,8 +428,11 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         if (windowManager == null || bubbleContainer != null) return;
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int touchSize = dp(48);
-        int visualSize = dp(36);
+        int sizeDp = getBubbleSizeDp(this);
+        int touchSize = dp(sizeDp);
+        int visualSize = dp(Math.max(30, sizeDp - 12));
+        int iconSize = dp(Math.max(14, Math.round(visualSize / getResources().getDisplayMetrics().density * 0.5f)));
+        int alphaPct = getBubbleAlphaPct(this);
         int defaultX = dm.widthPixels - touchSize - dp(2);
         int defaultY = Math.round(dm.heightPixels * 0.46f);
 
@@ -392,22 +452,23 @@ public class QuickAssistAccessibilityService extends AccessibilityService
 
         bubbleContainer = new FrameLayout(this);
 
-        FrameLayout visualCircle = new FrameLayout(this);
+        bubbleVisualCircle = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xD91E3A8A); // Dark translucent blue matching screenshot
-        bg.setStroke(dp(1), 0x44FFFFFF);
-        visualCircle.setBackground(bg);
-        visualCircle.setElevation(dp(4));
+        bg.setColor(0xFF1E3A8A);
+        bg.setStroke(dp(1), 0x66FFFFFF);
+        bubbleVisualCircle.setBackground(bg);
+        bubbleVisualCircle.setElevation(dp(4));
+        bubbleVisualCircle.setAlpha(alphaPct / 100f);
 
-        AssistGlyphView icon = new AssistGlyphView(this, "speaker", 0xEEFFFFFF);
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(18), dp(18));
+        bubbleGlyphIcon = new AssistGlyphView(this, "speaker", 0xEEFFFFFF);
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(iconSize, iconSize);
         iconLp.gravity = Gravity.CENTER;
-        visualCircle.addView(icon, iconLp);
+        bubbleVisualCircle.addView(bubbleGlyphIcon, iconLp);
 
         FrameLayout.LayoutParams vcLp = new FrameLayout.LayoutParams(visualSize, visualSize);
         vcLp.gravity = Gravity.CENTER;
-        bubbleContainer.addView(visualCircle, vcLp);
+        bubbleContainer.addView(bubbleVisualCircle, vcLp);
 
         // Small green badge dot shown when Fake GPS is ON
         bubbleGpsDot = new View(this);
@@ -423,7 +484,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         bubbleContainer.addView(bubbleGpsDot, dotLp);
 
         bubbleContainer.setContentDescription("Pintasan Aksesibilitas Volume, PiP, dan Fake GPS");
-        setupBubbleTouch(touchSize);
+        setupBubbleTouch();
 
         try {
             windowManager.addView(bubbleContainer, bubbleParams);
@@ -431,7 +492,46 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         }
     }
 
-    private void setupBubbleTouch(final int bubbleSize) {
+    private void applyBubbleAppearance() {
+        if (windowManager == null || bubbleContainer == null || bubbleParams == null) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int sizeDp = getBubbleSizeDp(this);
+        int touchSize = dp(sizeDp);
+        int visualDp = Math.max(30, sizeDp - 12);
+        int visualSize = dp(visualDp);
+        int iconSize = dp(Math.max(14, Math.round(visualDp * 0.5f)));
+        float alpha = getBubbleAlphaPct(this) / 100f;
+
+        bubbleParams.width = touchSize;
+        bubbleParams.height = touchSize;
+        bubbleParams.x = clamp(bubbleParams.x, 0, Math.max(0, dm.widthPixels - touchSize));
+        bubbleParams.y = clamp(bubbleParams.y, dp(32), Math.max(dp(32), dm.heightPixels - touchSize - dp(48)));
+
+        if (bubbleVisualCircle != null) {
+            FrameLayout.LayoutParams vcLp = (FrameLayout.LayoutParams) bubbleVisualCircle.getLayoutParams();
+            if (vcLp != null) {
+                vcLp.width = visualSize;
+                vcLp.height = visualSize;
+                bubbleVisualCircle.setLayoutParams(vcLp);
+            }
+            bubbleVisualCircle.setAlpha(alpha);
+        }
+        if (bubbleGlyphIcon != null) {
+            FrameLayout.LayoutParams iLp = (FrameLayout.LayoutParams) bubbleGlyphIcon.getLayoutParams();
+            if (iLp != null) {
+                iLp.width = iconSize;
+                iLp.height = iconSize;
+                bubbleGlyphIcon.setLayoutParams(iLp);
+            }
+        }
+        try {
+            windowManager.updateViewLayout(bubbleContainer, bubbleParams);
+            if (menuExpanded) positionMenuNearBubble();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void setupBubbleTouch() {
         bubbleContainer.setOnTouchListener(new View.OnTouchListener() {
             private int startX, startY;
             private float touchX, touchY;
@@ -440,6 +540,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 DisplayMetrics dm = getResources().getDisplayMetrics();
+                int curSize = bubbleParams != null ? bubbleParams.width : dp(48);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         startX = bubbleParams.x;
@@ -455,8 +556,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                             dragged = true;
                         }
                         if (dragged) {
-                            bubbleParams.x = clamp(startX + dx, 0, dm.widthPixels - bubbleSize);
-                            bubbleParams.y = clamp(startY + dy, dp(32), dm.heightPixels - bubbleSize - dp(48));
+                            bubbleParams.x = clamp(startX + dx, 0, dm.widthPixels - curSize);
+                            bubbleParams.y = clamp(startY + dy, dp(32), dm.heightPixels - curSize - dp(48));
                             try {
                                 windowManager.updateViewLayout(bubbleContainer, bubbleParams);
                                 if (menuExpanded) positionMenuNearBubble();
@@ -470,8 +571,8 @@ public class QuickAssistAccessibilityService extends AccessibilityService
                             toggleMenu();
                         } else {
                             // Snap gently to nearest screen edge
-                            boolean snapRight = (bubbleParams.x + bubbleSize / 2) >= (dm.widthPixels / 2);
-                            bubbleParams.x = snapRight ? dm.widthPixels - bubbleSize - dp(6) : dp(6);
+                            boolean snapRight = (bubbleParams.x + curSize / 2) >= (dm.widthPixels / 2);
+                            bubbleParams.x = snapRight ? dm.widthPixels - curSize - dp(6) : dp(6);
                             prefs.edit()
                                     .putInt(KEY_BUBBLE_X, bubbleParams.x)
                                     .putInt(KEY_BUBBLE_Y, bubbleParams.y)
@@ -826,7 +927,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
     private void positionMenuNearBubble() {
         if (bubbleParams == null || menuParams == null) return;
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int bubbleSize = dp(48);
+        int bubbleSize = bubbleParams.width > 0 ? bubbleParams.width : dp(48);
         int panelW = dp(224);
         int gap = dp(8);
         int estPanelH = dp(318);
@@ -1032,7 +1133,7 @@ public class QuickAssistAccessibilityService extends AccessibilityService
         }
     }
 
-    private int clamp(int val, int min, int max) {
+    private static int clamp(int val, int min, int max) {
         return Math.max(min, Math.min(max, val));
     }
 
