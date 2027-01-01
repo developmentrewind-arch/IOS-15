@@ -25,10 +25,10 @@ final class AutoPipSuggestionNotifier {
     static final String CHANNEL_ID = "auto_pip_suggestions";
     static final int NOTIFICATION_ID = 4107;
 
-    static final String ACTION_SMART_PIP = "id.pribadi.iphone15launcher.ACTION_SUGGEST_SMART_PIP";
-    static final String ACTION_OPEN_PIP = "id.pribadi.iphone15launcher.ACTION_SUGGEST_OPEN_PIP";
-    static final String ACTION_SPLIT_SCREEN = "id.pribadi.iphone15launcher.ACTION_SUGGEST_SPLIT_SCREEN";
-    static final String ACTION_MUTE_PKG = "id.pribadi.iphone15launcher.ACTION_SUGGEST_MUTE_PKG";
+    static final String ACTION_SMART_PIP = BuildConfig.APPLICATION_ID + ".ACTION_SUGGEST_SMART_PIP";
+    static final String ACTION_OPEN_PIP = BuildConfig.APPLICATION_ID + ".ACTION_SUGGEST_OPEN_PIP";
+    static final String ACTION_SPLIT_SCREEN = BuildConfig.APPLICATION_ID + ".ACTION_SUGGEST_SPLIT_SCREEN";
+    static final String ACTION_MUTE_PKG = BuildConfig.APPLICATION_ID + ".ACTION_SUGGEST_MUTE_PKG";
     static final String EXTRA_PKG = "extra_pkg";
     static final String EXTRA_MEDIA_URI = "extra_media_uri";
 

@@ -59,7 +59,7 @@ public class RealVideoPipActivity extends Activity {
     public static final String EXTRA_URL = "extra_video_url";
     public static final String EXTRA_AUTO_ENTER_PIP = "extra_auto_enter_pip";
     private static final int REQ_PICK_VIDEO = 701;
-    private static final String ACTION_PIP_CONTROL = "id.pribadi.iphone15launcher.ACTION_REAL_PIP_CONTROL";
+    private static final String ACTION_PIP_CONTROL = BuildConfig.APPLICATION_ID + ".ACTION_REAL_PIP_CONTROL";
     private static final String EXTRA_CONTROL_CMD = "cmd";
     private static final int CMD_TOGGLE_PLAY = 1;
 
